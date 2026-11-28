@@ -1,9 +1,36 @@
+
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 
-$python = Join-Path $PSScriptRoot '.venv\Scripts\python.exe'
-if (-not (Test-Path $python)) {
+# Поиск существующего виртуального окружения
+$python = $null
+
+$venvPaths = @(
+    '.venv\Scripts\python.exe',
+    'venv\Scripts\python.exe'
+)
+
+foreach ($path in $venvPaths) {
+    $candidate = Join-Path $PSScriptRoot $path
+
+    if (Test-Path $candidate) {
+        $python = $candidate
+        Write-Host "Found virtual environment: $path"
+        break
+    }
+}
+
+# Если окружение не найдено — создаём .venv
+if (-not $python) {
+    Write-Host 'Virtual environment not found. Creating .venv...'
+
     py -3.12 -m venv .venv
+
+    $python = Join-Path $PSScriptRoot '.venv\Scripts\python.exe'
+
+    if (-not (Test-Path $python)) {
+        throw 'Failed to create virtual environment!'
+    }
 }
 
 & $python -m pip install --upgrade pip
