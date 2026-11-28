@@ -2,11 +2,11 @@ import os
 
 from PySide6.QtWidgets import QProgressBar, QStyle, QStyleOptionProgressBar, QWidget, QFrame
 from PySide6.QtGui import QPainter, QColor, QPixmap
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QRectF
 
 
 class RotatingIcon(QWidget):
-    """Вращающаяся иконка фиксированного размера."""
+    """Вращающаяся иконка фиксированного размера, всегда по центру."""
 
     def __init__(
         self,
@@ -29,24 +29,32 @@ class RotatingIcon(QWidget):
             return
 
         painter = QPainter(self)
-
-        painter.setRenderHint(
-            QPainter.RenderHint.SmoothPixmapTransform,
-            True
+        painter.setRenderHints(
+            QPainter.RenderHint.Antialiasing
+            | QPainter.RenderHint.SmoothPixmapTransform
         )
 
-        painter.translate(
-            self.width() / 2,
-            self.height() / 2
-        )
+        # Логический размер pixmap с учётом DPI-масштабирования экрана
+        ratio = self.pixmap.devicePixelRatio() or 1.0
+        logical_w = self.pixmap.width() / ratio
+        logical_h = self.pixmap.height() / ratio
 
+        # Вписываем иконку в виджет, сохраняя пропорции
+        scale = min(self.width() / logical_w, self.height() / logical_h, 1.0)
+        target_w = logical_w * scale
+        target_h = logical_h * scale
+
+        # Точный центр виджета (float, без целочисленного округления)
+        cx = self.width() / 2.0
+        cy = self.height() / 2.0
+
+        painter.translate(cx, cy)
         painter.rotate(self.angle)
 
-        painter.drawPixmap(
-            -(self.pixmap.width() // 2),
-            -(self.pixmap.height() // 2),
-            self.pixmap
-        )
+        target = QRectF(-target_w / 2.0, -target_h / 2.0, target_w, target_h)
+        painter.drawPixmap(target, self.pixmap, QRectF(self.pixmap.rect()))
+
+        painter.end()
 
 
 class DropZone(QFrame):
