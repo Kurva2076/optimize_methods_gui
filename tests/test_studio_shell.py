@@ -40,6 +40,33 @@ def test_gpu_poll_does_not_open_windows_console(monkeypatch) -> None:
     assert captured['creationflags'] == create_no_window
 
 
+def test_windows_cpu_percent_uses_system_time_deltas(monkeypatch) -> None:
+    samples = iter(((1000, 400), (1100, 440)))
+    monkeypatch.setattr(studio_widgets.os, 'name', 'nt')
+    monkeypatch.setattr(
+        studio_widgets,
+        '_windows_cpu_times',
+        lambda: next(samples),
+    )
+    monkeypatch.setattr(studio_widgets, '_windows_cpu_previous', None)
+
+    assert studio_widgets._cpu_percent() is None
+    assert studio_widgets._cpu_percent() == 60.0
+
+
+def test_cpu_percent_keeps_load_average_method_on_macos(monkeypatch) -> None:
+    monkeypatch.setattr(studio_widgets.os, 'name', 'posix')
+    monkeypatch.setattr(
+        studio_widgets.os,
+        'getloadavg',
+        lambda: (1.5, 1.0, 0.5),
+        raising=False,
+    )
+    monkeypatch.setattr(studio_widgets.os, 'cpu_count', lambda: 3)
+
+    assert studio_widgets._cpu_percent() == 50.0
+
+
 def _settings(tmp_path: Path) -> QSettings:
     return QSettings(str(tmp_path / 'studio.ini'), QSettings.Format.IniFormat)
 

@@ -120,7 +120,7 @@ class StyledProgressBar(QProgressBar):
         text = self.text()
 
         painter.setFont(self.font())
-        painter.setPen(QColor("#343A46"))
+        painter.setPen(QColor(self.property('textColor') or '#343A46'))
         painter.drawText(
             text_rect,
             Qt.AlignmentFlag.AlignCenter,

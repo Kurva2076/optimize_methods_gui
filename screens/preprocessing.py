@@ -1,9 +1,10 @@
 import json
 from pathlib import Path
 
-from PySide6.QtCore import QSize, Qt, QThread, QTimer, Slot
-from PySide6.QtGui import QColor, QPixmap
+from PySide6.QtCore import QEvent, QSize, Qt, QThread, QTimer, Slot
+from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap, QShowEvent
 from PySide6.QtWidgets import (
+    QApplication,
     QFileDialog,
     QFrame,
     QHBoxLayout,
@@ -26,6 +27,79 @@ from ui_components import DropZone, RotatingIcon, StyledProgressBar
 from workers import OptimizationWorker
 
 
+def _tinted_icon(name: str, color: str, size: QSize) -> QIcon:
+    pixmap = icon(name).pixmap(size)
+    painter = QPainter(pixmap)
+    painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceIn)
+    painter.fillRect(pixmap.rect(), QColor(color))
+    painter.end()
+    return QIcon(pixmap)
+
+
+_LIGHT_SCREEN_STYLES = """
+QTableWidget#preprocessingFileTable {
+    selection-background-color: #E7EFFF;
+    selection-color: #245FE5;
+}
+QTableWidget#preprocessingFileTable::item:selected {
+    background: #E7EFFF;
+    color: #245FE5;
+}
+"""
+
+
+_DARK_SCREEN_STYLES = """
+QLabel#screenTitle, QLabel#cardTitle, QLabel#dropZonePrimary,
+QLabel#filesCountLabel, QLabel#statusTitle {
+    color: #E6EDF7;
+}
+QLabel#screenSubtitle, QLabel#cardDescription, QLabel#dropZoneSecondary,
+QLabel#pathCaption, QLabel#statusDesc {
+    color: #9BAAC0;
+}
+QLabel#pathLabel {
+    background: #0F192A;
+    color: #D8E2F0;
+    border-color: #263752;
+}
+QFrame#statusContainer {
+    background: #0F192A;
+    border-color: #263752;
+}
+QTableWidget#preprocessingFileTable {
+    background: #0F192A;
+    color: #D8E2F0;
+    border-color: #2C3E59;
+    selection-background-color: #244A87;
+    selection-color: #FFFFFF;
+}
+QTableWidget#preprocessingFileTable::item {
+    background: #0F192A;
+    color: #D8E2F0;
+    border-bottom: 1px solid #24344D;
+}
+QTableWidget#preprocessingFileTable::item:selected {
+    background: #18325F;
+    color: #73A2FF;
+}
+QTableWidget#preprocessingFileTable QHeaderView::section {
+    background: #162238;
+    color: #AEBBD0;
+    border-color: #2C3E59;
+}
+QPushButton#iconButton {
+    background: #18263C;
+    color: #D8E2F0;
+    border-color: #344762;
+}
+QProgressBar {
+    background: #263752;
+    color: #D8E2F0;
+    border-color: #263752;
+}
+"""
+
+
 class PreprocessingScreen(BaseScreen):
     step_title = 'Предобработка'
     title = 'Предобработка данных'
@@ -33,6 +107,8 @@ class PreprocessingScreen(BaseScreen):
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
+        self._dark_theme_applied: bool | None = None
+        self._apply_theme()
         self.input_dir: str
         self.output_dir: str
         self.all_files: list[Path]
@@ -106,6 +182,54 @@ class PreprocessingScreen(BaseScreen):
         self.rotation_timer.timeout.connect(self.rotate_status_icon)
         self._viewer_windows = set()
 
+    def changeEvent(self, event: QEvent) -> None:
+        super().changeEvent(event)
+        if (
+            event.type() == QEvent.Type.StyleChange
+            and hasattr(self, '_dark_theme_applied')
+        ):
+            self._apply_theme()
+
+    def showEvent(self, event: QShowEvent) -> None:
+        super().showEvent(event)
+        self._apply_theme()
+
+    def _apply_theme(self) -> None:
+        application = QApplication.instance()
+        dark = application is not None and application.property('studioTheme') == 'dark'
+        if dark == self._dark_theme_applied:
+            return
+
+        self._dark_theme_applied = dark
+        self.setStyleSheet(_DARK_SCREEN_STYLES if dark else _LIGHT_SCREEN_STYLES)
+        self._icon_color = '#D8E2F0' if dark else '#253047'
+        self.progress_bar.setProperty('textColor', '#D8E2F0' if dark else '#343A46')
+        self.progress_bar.update()
+        self._set_card_icon(self.files_card, 'folder.svg')
+        self._set_card_icon(self.save_card, 'gear.svg')
+        self.output_button.setIcon(
+            _tinted_icon('loupe-search.svg', self._icon_color, QSize(20, 20))
+        )
+        self.status_icon_label.pixmap = _tinted_icon(
+            'circle.svg', self._icon_color, QSize(32, 32)
+        ).pixmap(QSize(32, 32))
+        self.status_icon_label.update()
+        self._refresh_remove_icons()
+
+    def _set_card_icon(self, card: QFrame, icon_name: str) -> None:
+        title_layout = card.layout().itemAt(0).layout()
+        icon_label = title_layout.itemAt(0).widget()
+        icon_label.setPixmap(
+            _tinted_icon(icon_name, self._icon_color, QSize(32, 32)).pixmap(QSize(32, 32))
+        )
+
+    def _refresh_remove_icons(self) -> None:
+        close_icon = _tinted_icon('close.svg', self._icon_color, QSize(14, 14))
+        for row in range(self.file_table.rowCount()):
+            button = self.file_table.cellWidget(row, 4)
+            if isinstance(button, QPushButton):
+                button.setIcon(close_icon)
+
     def build_content(self, layout: QVBoxLayout) -> None:
         columns = QHBoxLayout()
         columns.setSpacing(20)
@@ -125,6 +249,7 @@ class PreprocessingScreen(BaseScreen):
             'Выберите папку с исходными данными (можно несколько файлов).',
             icon_name='folder.svg',
         )
+        self.files_card = card
         layout.addSpacing(5)
 
         drop_zone = DropZone(callback=self.load_directory)
@@ -134,9 +259,11 @@ class PreprocessingScreen(BaseScreen):
         drop_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
         drop_text1 = QLabel('Перетащите папку сюда')
-        drop_text1.setStyleSheet('font-size: 18px; font-weight: 600; color: #171717;')
+        drop_text1.setObjectName('dropZonePrimary')
+        drop_text1.setStyleSheet('font-size: 18px; font-weight: 600;')
         drop_text2 = QLabel('или выберите вручную')
-        drop_text2.setStyleSheet('font-size: 13px; color: #737B89; margin-bottom: 10px;')
+        drop_text2.setObjectName('dropZoneSecondary')
+        drop_text2.setStyleSheet('font-size: 13px; margin-bottom: 10px;')
 
         self.input_button = QPushButton('Выберите папку')
         self.input_button.setObjectName('primaryButton')
@@ -153,7 +280,8 @@ class PreprocessingScreen(BaseScreen):
         apply_shadow(drop_zone, blur=15, y_offset=3, alpha=25)
 
         self.files_count_label = QLabel('Выбранные файлы (0)')
-        self.files_count_label.setStyleSheet('font-weight: bold; font-size: 14px; color: #171717;')
+        self.files_count_label.setObjectName('filesCountLabel')
+        self.files_count_label.setStyleSheet('font-weight: bold; font-size: 14px;')
         files_header = QHBoxLayout()
         files_header.setSpacing(12)
         files_header.addWidget(self.files_count_label)
@@ -178,6 +306,7 @@ class PreprocessingScreen(BaseScreen):
         layout.addLayout(files_header)
 
         self.file_table = QTableWidget()
+        self.file_table.setObjectName('preprocessingFileTable')
         self.file_table.setColumnCount(5)
         self.file_table.setHorizontalHeaderLabels(['Имя файла', 'Формат', 'Размер', 'Время обработки', ''])
         header = self.file_table.horizontalHeader()
@@ -198,9 +327,11 @@ class PreprocessingScreen(BaseScreen):
             'Настройки сохранения данных.',
             icon_name='gear.svg',
         )
+        self.save_card = card
 
         path_label = QLabel('Папка для хранения результатов')
-        path_label.setStyleSheet('font-size: 13px; color: #171717;')
+        path_label.setObjectName('pathCaption')
+        path_label.setStyleSheet('font-size: 13px;')
         layout.addWidget(path_label)
 
         path_row = QHBoxLayout()
@@ -312,8 +443,7 @@ class PreprocessingScreen(BaseScreen):
         self.files_count_label.setText(f'Выбранные файлы ({len(files_to_show)})')
         self.viewer_button.setEnabled(bool(files_to_show))
 
-        text_color = QColor('#171717')
-        close_icon = icon('close.svg')
+        close_icon = _tinted_icon('close.svg', self._icon_color, QSize(14, 14))
 
         for row, f in enumerate(files_to_show):
             self.file_table.insertRow(row)
@@ -328,7 +458,6 @@ class PreprocessingScreen(BaseScreen):
             ]
             for column, text in enumerate(cells):
                 item = QTableWidgetItem(text)
-                item.setForeground(text_color)
                 self.file_table.setItem(row, column, item)
 
             btn = QPushButton()
@@ -342,8 +471,8 @@ class PreprocessingScreen(BaseScreen):
     def open_3d_viewer(self) -> None:
         files_to_show = [f for f in self.all_files if f not in self.excluded_files]
         if not files_to_show:
-            QMessageBox.warning(
-                self,
+            self._show_message(
+                QMessageBox.Icon.Warning,
                 'Нет файлов',
                 'Сначала выберите папку с файлами облака точек.',
             )
@@ -373,11 +502,11 @@ class PreprocessingScreen(BaseScreen):
 
     def start_optimization(self) -> None:
         if not self.input_dir:
-            QMessageBox.warning(self, 'Не выбрана папка', 'Сначала выберите папку с исходными файлами.')
+            self._show_message(QMessageBox.Icon.Warning, 'Не выбрана папка', 'Сначала выберите папку с исходными файлами.')
             return
 
         if not self.output_dir:
-            QMessageBox.warning(self, 'Не выбрана папка', 'Сначала выберите папку для результатов.')
+            self._show_message(QMessageBox.Icon.Warning, 'Не выбрана папка', 'Сначала выберите папку для результатов.')
             return
 
         input_path = Path(self.input_dir).resolve()
@@ -387,15 +516,15 @@ class PreprocessingScreen(BaseScreen):
             or input_path in output_path.parents
             or output_path in input_path.parents
         ):
-            QMessageBox.warning(self, 'Некорректные папки', 'Выбери две разные папки, не вложенные друг в друга.')
+            self._show_message(QMessageBox.Icon.Warning, 'Некорректные папки', 'Выбери две разные папки, не вложенные друг в друга.')
             return
 
         if not self.all_files:
-            QMessageBox.warning(self, 'Нет файлов', 'В выбранной папке нет файлов .xyz.')
+            self._show_message(QMessageBox.Icon.Warning, 'Нет файлов', 'В выбранной папке нет файлов .xyz.')
             return
 
         if len(self.all_files) == len(self.excluded_files):
-            QMessageBox.warning(self, 'Нет файлов', 'Все файлы исключены из обработки.')
+            self._show_message(QMessageBox.Icon.Warning, 'Нет файлов', 'Все файлы исключены из обработки.')
             return
 
         self._set_controls_enabled(False)
@@ -455,6 +584,26 @@ class PreprocessingScreen(BaseScreen):
         popup = PreprocessingInfoPopup(self.preprocessing_info, self)
         popup.exec()
 
+    def _show_message(
+        self,
+        icon_type: QMessageBox.Icon,
+        title: str,
+        text: str,
+    ) -> None:
+        message = QMessageBox(
+            icon_type,
+            title,
+            text,
+            QMessageBox.StandardButton.Ok,
+            self,
+        )
+        if self._dark_theme_applied:
+            message.setStyleSheet(
+                'QMessageBox { background-color: #111B2E; color: #E6EDF7; }'
+                'QMessageBox QLabel { color: #E6EDF7; }'
+            )
+        message.exec()
+
     def rotate_status_icon(self) -> None:
         self.rotation_angle = (self.rotation_angle + 6) % 360
         self.status_icon_label.set_angle(self.rotation_angle)
@@ -479,8 +628,8 @@ class PreprocessingScreen(BaseScreen):
         if success_count == total:
             self.status_title.setText('Оптимизация успешно завершена')
             self.status_desc.setText(f'Обработано файлов: {success_count} из {total}.')
-            QMessageBox.information(
-                self,
+            self._show_message(
+                QMessageBox.Icon.Information,
                 'Готово',
                 f'Успешно обработано файлов: {success_count} из {total}.\n\n'
                 f'Результаты сохранены в:\n{self.output_dir}',
@@ -488,8 +637,8 @@ class PreprocessingScreen(BaseScreen):
         else:
             self.status_title.setText('Обработка завершена с ошибками')
             self.status_desc.setText(f'Успешно: {success_count} из {total}. Ошибки в окне сообщения.')
-            QMessageBox.warning(
-                self,
+            self._show_message(
+                QMessageBox.Icon.Warning,
                 'Обработка завершена не полностью',
                 f'Успешно обработано файлов: {success_count} из {total}.'
                 f'{report}\n\nРезультаты находятся в:\n{self.output_dir}',
@@ -505,4 +654,8 @@ class PreprocessingScreen(BaseScreen):
         self.status_title.setText('Не удалось выполнить оптимизацию')
         self.status_desc.setText('Проверьте исходные файлы и попробуйте снова.')
         self.set_busy(False)
-        QMessageBox.critical(self, 'Ошибка оптимизации', error)
+        self._show_message(
+            QMessageBox.Icon.Critical,
+            'Ошибка оптимизации',
+            error,
+        )

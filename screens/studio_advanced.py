@@ -519,7 +519,7 @@ class AdvancedRunsPage(StudioPage):
         table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         table.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-        table.setMaximumHeight(105)
+        table.setMaximumHeight(130)
         return table
 
     def selected_runs(self) -> list[RunInfo]:

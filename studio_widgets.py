@@ -339,6 +339,8 @@ class ProjectRequired(QFrame):
 
 
 def _cpu_percent() -> float | None:
+    if os.name == 'nt':
+        return _windows_cpu_percent()
     try:
         load = os.getloadavg()[0]
         cores = os.cpu_count() or 1
@@ -377,6 +379,66 @@ def _memory_percent() -> float | None:
         return (1.0 - available / total) * 100.0
     except (AttributeError, OSError, ValueError, ZeroDivisionError):
         return None
+
+
+_windows_cpu_previous: tuple[int, int] | None = None
+
+
+def _windows_cpu_times() -> tuple[int, int] | None:
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        idle_time = wintypes.FILETIME()
+        kernel_time = wintypes.FILETIME()
+        user_time = wintypes.FILETIME()
+        kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
+        get_system_times = kernel32.GetSystemTimes
+        file_time_pointer = ctypes.POINTER(wintypes.FILETIME)
+        get_system_times.argtypes = (
+            file_time_pointer,
+            file_time_pointer,
+            file_time_pointer,
+        )
+        get_system_times.restype = wintypes.BOOL
+        if not get_system_times(
+            ctypes.byref(idle_time),
+            ctypes.byref(kernel_time),
+            ctypes.byref(user_time),
+        ):
+            return None
+
+        def as_integer(value: wintypes.FILETIME) -> int:
+            return value.dwHighDateTime << 32 | value.dwLowDateTime
+
+        total_time = as_integer(kernel_time) + as_integer(user_time)
+        return total_time, as_integer(idle_time)
+    except (AttributeError, OSError):
+        return None
+
+
+def _cpu_percent_from_windows_times(
+    current: tuple[int, int],
+    previous: tuple[int, int] | None,
+) -> float | None:
+    if previous is None:
+        return None
+    total_delta = current[0] - previous[0]
+    idle_delta = current[1] - previous[1]
+    if total_delta <= 0:
+        return None
+    active_percent = (total_delta - idle_delta) / total_delta * 100.0
+    return max(0.0, min(100.0, active_percent))
+
+
+def _windows_cpu_percent() -> float | None:
+    global _windows_cpu_previous
+    current = _windows_cpu_times()
+    if current is None:
+        return None
+    percent = _cpu_percent_from_windows_times(current, _windows_cpu_previous)
+    _windows_cpu_previous = current
+    return percent
 
 
 def _gpu_percent() -> float | None:
