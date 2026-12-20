@@ -37,6 +37,14 @@ def _tinted_icon(name: str, color: str, size: QSize) -> QIcon:
 
 
 _LIGHT_SCREEN_STYLES = """
+QLabel#screenTitle, QLabel#cardTitle, QLabel#dropZonePrimary,
+QLabel#filesCountLabel, QLabel#statusTitle {
+    color: #171717;
+}
+QLabel#screenSubtitle, QLabel#cardDescription, QLabel#dropZoneSecondary,
+QLabel#pathCaption, QLabel#statusDesc {
+    color: #737B89;
+}
 QTableWidget#preprocessingFileTable {
     selection-background-color: #E7EFFF;
     selection-color: #245FE5;
@@ -260,10 +268,8 @@ class PreprocessingScreen(BaseScreen):
 
         drop_text1 = QLabel('Перетащите папку сюда')
         drop_text1.setObjectName('dropZonePrimary')
-        drop_text1.setStyleSheet('font-size: 18px; font-weight: 600;')
         drop_text2 = QLabel('или выберите вручную')
         drop_text2.setObjectName('dropZoneSecondary')
-        drop_text2.setStyleSheet('font-size: 13px; margin-bottom: 10px;')
 
         self.input_button = QPushButton('Выберите папку')
         self.input_button.setObjectName('primaryButton')

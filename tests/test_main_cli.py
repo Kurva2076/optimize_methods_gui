@@ -1,10 +1,13 @@
 from pathlib import Path
 
-from PySide6.QtWidgets import QApplication
+from PySide6.QtGui import QPalette
+from PySide6.QtWidgets import QApplication, QLabel
 
 from main import apply_initial_directories, parse_application_arguments
 from main_window import MainWindow
+from resources import apply_application_style
 from screens.preprocessing import PreprocessingScreen
+from studio_theme import apply_studio_theme
 
 
 def test_parse_application_arguments_accepts_initial_directories(
@@ -63,4 +66,30 @@ def test_apply_initial_directories_fills_preprocessing_screen(
     assert preprocessing.output_label.text() == str(output_directory)
 
     window.deleteLater()
+    app.processEvents()
+
+
+def test_preprocessing_drop_zone_text_follows_theme() -> None:
+    app = QApplication.instance() or QApplication([])
+    apply_application_style(app)
+    apply_studio_theme('light', app)
+    screen = PreprocessingScreen()
+    screen.show()
+    app.processEvents()
+
+    primary = screen.findChild(QLabel, 'dropZonePrimary')
+    secondary = screen.findChild(QLabel, 'dropZoneSecondary')
+    assert primary is not None
+    assert secondary is not None
+    assert primary.palette().color(QPalette.ColorRole.WindowText).name() == '#171717'
+    assert secondary.palette().color(QPalette.ColorRole.WindowText).name() == '#737b89'
+
+    apply_studio_theme('dark', app)
+    app.processEvents()
+    assert primary.palette().color(QPalette.ColorRole.WindowText).name() == '#e6edf7'
+    assert secondary.palette().color(QPalette.ColorRole.WindowText).name() == '#9baac0'
+
+    screen.close()
+    screen.deleteLater()
+    apply_studio_theme('light', app)
     app.processEvents()

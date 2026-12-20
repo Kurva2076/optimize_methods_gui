@@ -248,6 +248,7 @@ class LaunchDialog(QDialog):
     ) -> None:
         super().__init__(parent)
         self.context = context
+        self.setObjectName('launchDialog')
         self.setWindowTitle('Новый запуск ML Studio')
         self.resize(820, 820)
         self.setModal(True)
@@ -267,6 +268,7 @@ class LaunchDialog(QDialog):
         root.addWidget(subtitle)
 
         form_host = QWidget()
+        form_host.setObjectName('launchFormHost')
         self.form = QFormLayout(form_host)
         self.form.setSpacing(10)
         project = context.project_root
@@ -343,7 +345,15 @@ class LaunchDialog(QDialog):
         self.form.addRow('JSON fixed-params', self.fixed_params)
         self.form.addRow('Доп. аргументы CLI', self.extra_args)
 
+        for row in range(self.form.rowCount()):
+            label_item = self.form.itemAt(row, QFormLayout.ItemRole.LabelRole)
+            label = label_item.widget() if label_item is not None else None
+            if isinstance(label, QLabel):
+                label.setObjectName('launchFormLabel')
+
         scroll = QScrollArea()
+        scroll.setObjectName('launchFormScroll')
+        scroll.viewport().setObjectName('launchFormViewport')
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QScrollArea.Shape.NoFrame)
         scroll.setWidget(form_host)

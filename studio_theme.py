@@ -11,6 +11,26 @@ QMainWindow, QWidget#centralWidget, QWidget#studioWorkspace, QDialog {
     background: #0B1220;
     color: #E6EDF7;
 }
+QDialog#launchDialog, QDialog#launchDialog QWidget#launchFormHost,
+QDialog#launchDialog QScrollArea#launchFormScroll,
+QDialog#launchDialog QWidget#launchFormViewport {
+    background: #0B1220;
+    color: #E6EDF7;
+}
+QDialog#launchDialog QLabel#launchFormLabel,
+QDialog#launchDialog QCheckBox,
+QDialog#launchDialog QLabel#sectionLabel {
+    color: #D8E2F0;
+}
+QDialog#launchDialog QCheckBox:disabled {
+    color: #718198;
+}
+QDialog#launchDialog QScrollArea#launchFormScroll QScrollBar:vertical {
+    background: #0F192A;
+}
+QDialog#launchDialog QScrollArea#launchFormScroll QScrollBar::handle:vertical {
+    background: #405573;
+}
 QFrame#studioSidebar, QFrame#workflowHeader,
 QFrame#studioCard, QFrame#projectRequired,
 QFrame#card, QFrame#statusBox, QFrame#dropZone,

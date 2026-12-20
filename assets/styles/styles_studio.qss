@@ -473,3 +473,42 @@ QDialog {
     background: #F3F7FC;
 }
 
+QDialog#launchDialog,
+QWidget#launchFormHost,
+QScrollArea#launchFormScroll,
+QWidget#launchFormViewport {
+    background: #F3F7FC;
+    color: #253047;
+}
+
+QLabel#launchFormLabel,
+QDialog#launchDialog QCheckBox,
+QDialog#launchDialog QLabel#sectionLabel {
+    color: #344054;
+}
+
+QDialog#launchDialog QCheckBox:disabled {
+    color: #98A2B3;
+}
+
+QScrollArea#launchFormScroll QScrollBar:vertical {
+    background: #E8EEF6;
+    border: none;
+    width: 10px;
+    margin: 0;
+}
+
+QScrollArea#launchFormScroll QScrollBar::handle:vertical {
+    background: #B5C2D3;
+    border-radius: 5px;
+    min-height: 28px;
+}
+
+QScrollArea#launchFormScroll QScrollBar::add-line:vertical,
+QScrollArea#launchFormScroll QScrollBar::sub-line:vertical,
+QScrollArea#launchFormScroll QScrollBar::add-page:vertical,
+QScrollArea#launchFormScroll QScrollBar::sub-page:vertical {
+    background: transparent;
+    border: none;
+}
+

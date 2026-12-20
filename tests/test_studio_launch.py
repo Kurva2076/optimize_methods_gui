@@ -3,10 +3,12 @@ import sys
 from pathlib import Path
 
 import pytest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtGui import QPalette
+from PySide6.QtWidgets import QApplication, QLabel, QScrollArea
 
 import studio_dialogs
 import studio_environment
+from resources import apply_application_style
 from studio_dialogs import (
     FIXED_PARAM_DEFAULTS,
     LaunchDialog,
@@ -17,6 +19,7 @@ from studio_dialogs import (
 )
 from studio_environment import inspect_environment
 from studio_processes import ProcessRegistry
+from studio_theme import apply_studio_theme
 
 
 class FakeContext:
@@ -82,6 +85,33 @@ def test_scenario_command_uses_run_all_and_final_dataset(tmp_path: Path) -> None
     assert command[command.index('--final-data') + 1] == str(root / 'exports_final')
     assert command[command.index('--runs') + 1] == str(root / 'runs-other')
     dialog.deleteLater()
+    app.processEvents()
+
+
+def test_launch_dialog_form_follows_light_and_dark_themes(tmp_path: Path) -> None:
+    app = QApplication.instance() or QApplication([])
+    apply_application_style(app)
+    root = project(tmp_path)
+    apply_studio_theme('light', app)
+    dialog = LaunchDialog(FakeContext(root), root / 'exports')
+    dialog.show()
+    app.processEvents()
+
+    scroll = dialog.findChild(QScrollArea, 'launchFormScroll')
+    label = dialog.findChild(QLabel, 'launchFormLabel')
+    assert scroll is not None
+    assert label is not None
+    assert label.palette().color(QPalette.ColorRole.WindowText).name() == '#344054'
+    assert scroll.viewport().palette().color(QPalette.ColorRole.Window).name() == '#f3f7fc'
+
+    apply_studio_theme('dark', app)
+    app.processEvents()
+    assert label.palette().color(QPalette.ColorRole.WindowText).name() == '#d8e2f0'
+    assert scroll.viewport().palette().color(QPalette.ColorRole.Window).name() == '#0b1220'
+
+    dialog.close()
+    dialog.deleteLater()
+    apply_studio_theme('light', app)
     app.processEvents()
 
 
