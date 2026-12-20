@@ -98,7 +98,7 @@ class FusionPage(StudioPage):
         body.addWidget(scroll, 2)
         form.addWidget(title_label("Исходные данные"))
         self.source = combo()
-        self.source.setPlaceholderText("Выберите сцену или файл вероятностей")
+        self.source.setPlaceholderText("Сцена или файл вероятностей")
         row = QHBoxLayout()
         row.addWidget(self.source, 1)
         row.addWidget(button("Обзор…", self.choose_source))

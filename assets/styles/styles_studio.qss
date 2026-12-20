@@ -1,5 +1,8 @@
 /* Единая бело-синяя оболочка PointCloud / ML Studio. */
 
+/* The system palette may be dark while ML Studio uses the light theme. */
+QLabel { color: #253047; }
+
 QWidget#studioWorkspace {
     background: #F3F7FC;
 }
@@ -656,3 +659,8 @@ QWidget#studioWorkspace QPushButton#primaryButton:disabled {
 }
 QLabel#runSummary[compact="true"] { padding: 6px 9px; }
 QFrame#studioCard QTableWidget#matrix { padding: 3px; }
+QFrame#studioCard QTableWidget#liveTrials::item { padding: 2px; }
+QFrame#studioCard QTableWidget#liveTrials QHeaderView::section {
+    font-size: 11px;
+    padding: 6px 2px;
+}
