@@ -1815,8 +1815,8 @@ class EnvironmentPage(StudioPage):
         command_card, command_layout = panel()
         command_layout.addWidget(title_label('Автоматическая настройка'))
         note = QLabel(
-            'Кнопка установки создаёт отдельную .venv311. '
-            'Полный живой лог появится в разделе Live.'
+            'На Windows x64 установщик сам скачает Python 3.11, если подходящей версии нет, '
+            'и установит библиотеки в .venv311. Нужен интернет. Полный журнал доступен в Live.'
         )
         note.setObjectName('infoNote')
         note.setWordWrap(True)
@@ -1833,7 +1833,12 @@ class EnvironmentPage(StudioPage):
         command_layout.addWidget(copy)
         content.addWidget(command_card, 1)
         self.root.addLayout(content, 1)
-        self.refresh()
+        # MainWindow calls refresh when this section is actually opened.
+        self.install_button.setEnabled(False)
+
+    def on_project_changed(self, _root: Path) -> None:
+        if self.isVisible():
+            self.refresh()
 
     @staticmethod
     def _status_row(layout: QVBoxLayout, title: str) -> QLabel:
@@ -1850,6 +1855,8 @@ class EnvironmentPage(StudioPage):
 
     def refresh(self) -> None:
         root = self.context.project_root
+        if self.installer.process is not None and self.installer.process.is_running():
+            return
         values = (
             self.python_value,
             self.venv_value,
@@ -1899,7 +1906,9 @@ class EnvironmentPage(StudioPage):
         self._last_status = status
         self._last_status_root = root
         self.venv_value.setText('Готово' if status.ready else 'Требует настройки')
-        self.python_value.setText(status.python_version or 'Не найден')
+        self.python_value.setText(
+            status.python_version or ('Будет установлен' if os.name == 'nt' else 'Не найден')
+        )
         self.numpy_value.setText(status.numpy or 'Не установлен')
         self.torch_value.setText(status.torch or 'Не установлен')
         self.optuna_value.setText(status.optuna or 'Не установлен')
@@ -1961,12 +1970,22 @@ class EnvironmentPage(StudioPage):
             if answer != QMessageBox.StandardButton.Yes:
                 return
         try:
-            self.installer.start(force=force)
+            process = self.installer.start(force=force)
         except (FileNotFoundError, RuntimeError) as error:
             QMessageBox.warning(self, 'Автоустановка недоступна', str(error))
             return
-        self.install_button.setEnabled(False)
-        self.commands.setPlainText('Установка запущена. Полный вывод доступен в Live.')
+        if process.is_running():
+            self.install_button.setEnabled(False)
+            self.install_button.setText('Идёт установка…')
+            self.venv_value.setText('Установка…')
+            self.commands.setPlainText('Подготовка Python 3.11 и библиотек…\n')
+            process.output_received.connect(self._show_install_log)
+
+    @Slot(str)
+    def _show_install_log(self, text: str) -> None:
+        self.commands.moveCursor(QTextCursor.MoveOperation.End)
+        self.commands.insertPlainText(text)
+        self.commands.ensureCursorVisible()
 
     @Slot(bool, str)
     def installation_finished(self, success: bool, message: str) -> None:

@@ -187,6 +187,9 @@ def test_windows_environment_check_never_opens_console(tmp_path: Path, monkeypat
                 'torch': '2.8',
                 'optuna': '4.0',
                 'torch_pointcloud': '0.0.16',
+                'scipy': 'installed',
+                'pyg_lib': 'installed',
+                'torch_geometric': 'installed',
                 'cuda': True,
             }
         )
@@ -208,6 +211,12 @@ def test_windows_environment_check_never_opens_console(tmp_path: Path, monkeypat
 
     assert status.ready is True
     assert captured['creationflags'] == 0x08000000
+
+    packages = json.loads(Result.stdout)
+    del packages['pyg_lib']
+    Result.stdout = json.dumps(packages)
+    incomplete = inspect_environment(tmp_path)
+    assert not incomplete.ready and 'pyg_lib' in incomplete.error
 
 
 def test_windows_build_is_one_file() -> None:

@@ -43,7 +43,10 @@ def hidden_process_creation_flags() -> int:
     )
 
 
-def inspect_environment(project_root: str | Path, timeout: float = 12.0) -> EnvironmentStatus:
+ML_PACKAGES = ('numpy', 'torch', 'optuna', 'torch_pointcloud', 'scipy', 'pyg_lib', 'torch_geometric')
+
+
+def inspect_environment(project_root: str | Path, timeout: float = 45.0) -> EnvironmentStatus:
     root = Path(project_root).expanduser().resolve()
     python = environment_python(root)
     if not python.is_file():
@@ -51,7 +54,7 @@ def inspect_environment(project_root: str | Path, timeout: float = 12.0) -> Envi
     script = (
         'import json,sys\n'
         'out={"python":sys.version.split()[0]}\n'
-        'for name in ("numpy","torch","optuna","torch_pointcloud"):\n'
+        f'for name in {ML_PACKAGES!r}:\n'
         ' try:\n'
         '  module=__import__(name); out[name]=getattr(module,"__version__","installed")\n'
         ' except Exception as error: out[name]=None; out[name+"_error"]=str(error)\n'
@@ -61,7 +64,7 @@ def inspect_environment(project_root: str | Path, timeout: float = 12.0) -> Envi
     )
     try:
         completed = subprocess.run(
-            [str(python), '-c', script],
+            [str(python), '-I', '-c', script],
             cwd=root,
             capture_output=True,
             text=True,
@@ -74,9 +77,11 @@ def inspect_environment(project_root: str | Path, timeout: float = 12.0) -> Envi
         data = json.loads(completed.stdout.splitlines()[-1]) if completed.stdout else {}
     except (OSError, subprocess.SubprocessError, ValueError, IndexError) as error:
         return EnvironmentStatus(str(python), None, None, None, None, None, None, False, str(error))
-    ready = completed.returncode == 0 and all(
-        data.get(name) for name in ('numpy', 'torch', 'optuna', 'torch_pointcloud')
-    )
+    missing = [name for name in ML_PACKAGES if not data.get(name)]
+    ready = completed.returncode == 0 and str(data.get('python')).startswith('3.11.') and not missing
+    error = completed.stderr.strip()
+    if not error:
+        error = 'Не удалось загрузить ' + ', '.join(missing) if missing else 'Нужен Python 3.11'
     return EnvironmentStatus(
         str(python),
         data.get('python'),
@@ -86,7 +91,7 @@ def inspect_environment(project_root: str | Path, timeout: float = 12.0) -> Envi
         data.get('optuna'),
         data.get('torch_pointcloud'),
         ready,
-        None if ready else (completed.stderr.strip() or 'не все ML-пакеты установлены'),
+        None if ready else error,
     )
 
 
@@ -133,6 +138,8 @@ class EnvironmentInstaller(QObject):
         self.process: ManagedProcess | None = None
 
     def start(self, *, force: bool = False) -> ManagedProcess:
+        if self.process is not None and self.process.is_running():
+            raise RuntimeError('Установка уже выполняется')
         root = self.context.project_root
         if root is None:
             raise RuntimeError('сначала откройте проект')
@@ -144,14 +151,12 @@ class EnvironmentInstaller(QObject):
             root,
         )
         process.finished.connect(self._finished)
-        process.start()
         self.process = process
+        process.start()
         self.started.emit(process)
         return process
 
     def _finished(self, code: int) -> None:
-        root = self.context.project_root
-        status = inspect_environment(root) if root is not None else None
-        ready = code == 0 and status is not None and status.ready
-        message = 'Окружение готово' if ready else f'Установка завершилась с кодом {code}'
-        self.finished.emit(ready, message)
+        # PowerShell already verified every import. The page refreshes versions in a worker.
+        message = 'Окружение готово' if code == 0 else f'Установка завершилась с кодом {code}'
+        self.finished.emit(code == 0, message)

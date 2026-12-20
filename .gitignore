@@ -6,6 +6,7 @@ venv/
 .venv/
 .DS_Store
 .venv311/
+.venv311.old-*/
 build/
 dist/
 PointCloudMLStudio.spec

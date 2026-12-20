@@ -1,17 +1,20 @@
+import os
+import shutil
 import sys
 import time
 from pathlib import Path
 
+import pytest
 from PySide6.QtCore import QSettings
 from PySide6.QtTest import QSignalSpy, QTest
 from PySide6.QtWidgets import QApplication
 
-import studio_widgets
 import screens.studio as studio_screen
+import studio_widgets
 from resources import apply_application_style
+from screens.studio import EnvironmentPage
 from studio_context import StudioContext
 from studio_environment import EnvironmentStatus
-from screens.studio import EnvironmentPage
 from studio_theme import apply_studio_theme, stylesheet_for
 from studio_widgets import StudioSidebar
 
@@ -164,6 +167,8 @@ def test_environment_page_checks_in_background(tmp_path: Path, monkeypatch) -> N
     monkeypatch.setattr(studio_screen, 'inspect_environment', slow_check)
     started = time.monotonic()
     page = EnvironmentPage(context)
+    assert page._check_thread is None
+    page.refresh()
     elapsed = time.monotonic() - started
 
     assert elapsed < 0.45
@@ -178,5 +183,57 @@ def test_environment_page_checks_in_background(tmp_path: Path, monkeypatch) -> N
         time.sleep(0.01)
     app.processEvents()
     assert page.venv_value.text() == 'Требует настройки'
+    page.deleteLater()
+    app.processEvents()
+
+
+@pytest.mark.skipif(
+    sys.platform != 'win32' or os.environ.get('MLSTUDIO_TEST_INSTALL') != '1',
+    reason='Отдельный тест на Windows со скачиванием Python и PyTorch',
+)
+def test_windows_install_button(tmp_path: Path, monkeypatch) -> None:
+    app = QApplication.instance() or QApplication([])
+    context = StudioContext(settings=_settings(tmp_path))
+    root = _project(tmp_path / 'Проект ML')
+    assert context.set_project(root)
+    cache = tmp_path / 'cache'
+    monkeypatch.setenv('LOCALAPPDATA', str(cache))
+    monkeypatch.setenv('PATH', str(Path(os.environ['SystemRoot']) / 'System32'))
+    assert not shutil.which('python.exe') and not shutil.which('py.exe')
+    for action in ('information', 'warning'):
+        monkeypatch.setattr(studio_screen.QMessageBox, action, lambda *args: print(*args[1:]))
+    page = EnvironmentPage(context)
+    page.refresh()
+
+    def wait_for(predicate, seconds=90):
+        deadline = time.monotonic() + seconds
+        while not predicate():
+            assert time.monotonic() < deadline, page.commands.toPlainText()
+            app.processEvents()
+            time.sleep(0.02)
+
+    wait_for(lambda: page._check_thread is None)
+    assert page.install_button.isEnabled() and not page._last_status.ready
+    page.install_button.click()
+    first = page.installer.process
+    assert first and not page.install_button.isEnabled()
+    page.refresh()
+    assert not page.install_button.isEnabled()
+    wait_for(lambda: not first.is_running() and page._check_thread is None, 900)
+    print(''.join(first.log))
+    assert first.status_key == 'complete'
+    assert page._last_status.ready, page._last_status
+    assert page._last_status.python_version.startswith('3.11.')
+    assert '=== Downloading Python' in ''.join(first.log)
+    assert list(cache.glob('PointCloud/Python/*/python.exe'))
+
+    # The second run must use the existing interpreter, even with no download access.
+    monkeypatch.setenv('PIP_NO_INDEX', '1')
+    monkeypatch.setenv('HTTPS_PROXY', 'http://127.0.0.1:1')
+    second = page.installer.start()
+    wait_for(lambda: not second.is_running() and page._check_thread is None, 180)
+    assert second.status_key == 'complete', ''.join(second.log)
+    assert '=== Downloading Python' not in ''.join(second.log)
+    assert page._last_status.ready
     page.deleteLater()
     app.processEvents()
