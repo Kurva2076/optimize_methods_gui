@@ -27,7 +27,7 @@ QPushButton#studioNavButton {
     border: none;
     border: 1px solid transparent;
     border-radius: 9px;
-    min-height: 35px;
+    min-height: 32px;
     padding: 0 7px;
     text-align: left;
     font-size: 13px;
@@ -106,7 +106,7 @@ QPushButton#themeButton {
     color: #344054;
     border: 1px solid #D5DEEA;
     border-radius: 7px;
-    min-height: 24px;
+    min-height: 20px;
     padding: 4px 7px;
     font-size: 10px;
     font-weight: 600;
@@ -340,7 +340,7 @@ QFrame#studioCard QComboBox:disabled,
 QFrame#studioCard QSpinBox:disabled,
 QFrame#studioCard QDoubleSpinBox:disabled {
     background: #F1F4F8;
-    color: #98A2B3;
+    color: #64748B;
 }
 
 QFrame#studioCard QTableCornerButton::section {
@@ -488,7 +488,7 @@ QDialog#launchDialog QLabel#sectionLabel {
 }
 
 QDialog#launchDialog QCheckBox:disabled {
-    color: #98A2B3;
+    color: #64748B;
 }
 
 QScrollArea#launchFormScroll QScrollBar:vertical {
@@ -536,3 +536,123 @@ QFrame#studioCard QComboBox QAbstractItemView::item:selected {
     background: #356DF3;
     color: white;
 }
+
+/* Explicit subcontrols prevent platform button frames inside rounded fields. */
+QFrame#studioCard QComboBox, QDialog#launchDialog QComboBox,
+QFrame#studioCard QSpinBox, QFrame#studioCard QDoubleSpinBox,
+QDialog#launchDialog QSpinBox, QDialog#launchDialog QDoubleSpinBox,
+QFrame#studioCard[compact="true"] QDoubleSpinBox {
+    padding-right: 29px;
+    font-size: 13px;
+}
+QFrame#studioCard QComboBox::drop-down, QDialog#launchDialog QComboBox::drop-down,
+QFrame#studioCard QAbstractSpinBox::up-button, QFrame#studioCard QAbstractSpinBox::down-button,
+QDialog#launchDialog QAbstractSpinBox::up-button, QDialog#launchDialog QAbstractSpinBox::down-button {
+    subcontrol-origin: padding;
+    subcontrol-position: top right;
+    border: none;
+    background: transparent;
+    width: 28px;
+}
+QFrame#studioCard QAbstractSpinBox::down-button, QDialog#launchDialog QAbstractSpinBox::down-button {
+    subcontrol-position: bottom right;
+}
+QFrame#studioCard QComboBox::down-arrow, QDialog#launchDialog QComboBox::down-arrow,
+QFrame#studioCard QAbstractSpinBox::down-arrow, QDialog#launchDialog QAbstractSpinBox::down-arrow {
+    image: url("pcicons:expand.svg");
+    width: 15px;
+    height: 15px;
+}
+QFrame#studioCard QAbstractSpinBox::up-arrow, QDialog#launchDialog QAbstractSpinBox::up-arrow {
+    image: url("pcicons:collapse.svg");
+    width: 15px;
+    height: 15px;
+}
+QFrame#studioCard QAbstractSpinBox QLineEdit, QDialog#launchDialog QAbstractSpinBox QLineEdit {
+    background: transparent;
+    border: none;
+    padding: 0;
+    min-height: 0;
+}
+QCheckBox {
+    color: #344054;
+    spacing: 7px;
+}
+QCheckBox::indicator {
+    width: 16px;
+    height: 16px;
+    background: #FFFFFF;
+    border: 1px solid #879BB6;
+    border-radius: 4px;
+}
+QCheckBox::indicator:checked {
+    background: #3867F5;
+    border-color: #3867F5;
+    image: url("pcicons:check.svg");
+}
+QPushButton#secondaryButton:disabled {
+    background: #F1F4F8;
+    border-color: #DCE4EF;
+    color: #64748B;
+}
+QFrame#studioCard QCheckBox, QFrame#studioCard QLabel#fieldLabel {
+    color: #374760;
+    font-size: 13px;
+    font-weight: 500;
+}
+QFrame#studioCard QTableWidget {
+    padding: 5px;
+    font-size: 12px;
+}
+QFrame#studioCard QTableWidget::item {
+    padding: 3px 6px;
+}
+QFrame#studioCard QTableWidget QHeaderView::section {
+    padding: 6px 5px;
+    font-size: 12px;
+}
+QFrame#studioCard QTableWidget QHeaderView::section:vertical {
+    padding: 4px 6px;
+    border-right: 1px solid #E1E8F2;
+}
+QFrame#studioCard QTableWidget#matrix QHeaderView::section {
+    padding: 5px 3px;
+    font-size: 11px;
+}
+QFrame#studioCard QTableWidget#matrix::item {
+    padding: 2px;
+}
+QFrame#studioCard QScrollBar:vertical, QFrame#studioCard QScrollBar:horizontal {
+    background: transparent;
+}
+QFrame#studioCard QScrollBar::handle:horizontal, QFrame#studioCard QScrollBar::handle:vertical {
+    background: #A0B1C9;
+}
+QFrame#studioCard QScrollBar::handle:hover { background: #738BAD; }
+QFrame#studioCard QScrollBar::add-line, QFrame#studioCard QScrollBar::sub-line {
+    width: 0;
+    height: 0;
+}
+QFrame#studioCard QPlainTextEdit#liveLog QScrollBar::handle {
+    background: #637C9D;
+}
+QFrame#studioCard QPushButton#dangerButton, QFrame#studioCard QPushButton#secondaryButton,
+QFrame#studioCard QPushButton#primaryButton, QFrame#card QPushButton#primaryButton,
+QFrame#dropZone QPushButton#primaryButton, QFrame#card QPushButton#secondaryButton,
+QWidget#studioWorkspace QPushButton#primaryButton, QWidget#studioWorkspace QPushButton#secondaryButton,
+QDialog#launchDialog QPushButton#primaryButton, QDialog#launchDialog QPushButton#secondaryButton {
+    font-size: 13px;
+    font-weight: 600;
+    padding: 7px 11px;
+    min-height: 20px;
+    border-radius: 8px;
+}
+QWidget#studioWorkspace QPushButton#primaryButton, QDialog#launchDialog QPushButton#primaryButton {
+    border: 1px solid transparent;
+}
+QWidget#studioWorkspace QPushButton#primaryButton:disabled {
+    background: #DCE7FC;
+    color: #526785;
+}
+QLabel#runSummary[compact="true"] { padding: 6px 9px; }
+QFrame#studioCard QTableWidget#matrix { padding: 3px; }

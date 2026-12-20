@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QProgressBar,
     QPushButton,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -63,6 +64,43 @@ def tinted_icon(path: Path, color: str, size: QSize | None = None) -> QIcon:
     return QIcon(pixmap)
 
 
+def action_icon(button: QPushButton, name: str, context: StudioContext) -> None:
+    def update(theme: str) -> None:
+        dark = theme == 'dark'
+        color = '#D8E2F0' if dark else '#344054'
+        if button.objectName() == 'dangerButton':
+            color = '#FF8891' if dark else '#C9323B'
+        elif button.objectName() == 'primaryButton':
+            color = '#FFFFFF'
+        button.setIcon(tinted_icon(studio_icon_path(f'{name}.svg'), color))
+
+    button.setIconSize(QSize(16, 16))
+    update(context.theme)
+    context.theme_changed.connect(update)
+
+
+class ProjectPathLabel(QLabel):
+    """Однострочный путь с сохранением диска и имени проекта."""
+
+    def __init__(self) -> None:
+        super().__init__('Проект не выбран')
+        self.setObjectName('projectFooterPath')
+        self.setTextFormat(Qt.TextFormat.PlainText)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+
+    def set_path(self, path: str) -> None:
+        self.setToolTip(path)
+        self._elide()
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._elide()
+
+    def _elide(self) -> None:
+        path = self.toolTip() or 'Проект не выбран'
+        self.setText(self.fontMetrics().elidedText(path, Qt.TextElideMode.ElideMiddle, self.width()))
+
+
 class StudioSidebar(QFrame):
     section_requested = Signal(str)
 
@@ -80,8 +118,8 @@ class StudioSidebar(QFrame):
         self.nav_titles = {key: title for key, title, _icon in NAVIGATION}
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(14, 18, 14, 16)
-        layout.setSpacing(6)
+        layout.setContentsMargins(14, 12, 14, 12)
+        layout.setSpacing(4)
         layout.addLayout(self._build_brand())
         layout.addSpacing(10)
 
@@ -140,8 +178,8 @@ class StudioSidebar(QFrame):
         panel = QFrame()
         panel.setObjectName('resourcePanel')
         layout = QVBoxLayout(panel)
-        layout.setContentsMargins(12, 12, 12, 12)
-        layout.setSpacing(8)
+        layout.setContentsMargins(12, 8, 12, 8)
+        layout.setSpacing(4)
         self.cpu_label, self.cpu_bar = self._add_meter(layout, 'CPU')
         self.ram_label, self.ram_bar = self._add_meter(layout, 'RAM')
         self.gpu_label, self.gpu_bar = self._add_meter(layout, 'GPU')
@@ -169,10 +207,7 @@ class StudioSidebar(QFrame):
         layout = QVBoxLayout(footer)
         layout.setContentsMargins(10, 9, 10, 9)
         layout.setSpacing(7)
-        self.project_path = QLabel('Проект не выбран')
-        self.project_path.setObjectName('projectFooterPath')
-        self.project_path.setWordWrap(True)
-        self.project_path.setMaximumHeight(34)
+        self.project_path = ProjectPathLabel()
         self.project_path.setTextInteractionFlags(
             Qt.TextInteractionFlag.TextSelectableByMouse
         )
@@ -233,11 +268,10 @@ class StudioSidebar(QFrame):
 
     def update_context(self) -> None:
         if self.context is None:
-            self.project_path.setText('Проект не выбран')
+            self.project_path.set_path('')
             return
         root = self.context.project_root
-        self.project_path.setText(str(root) if root is not None else 'Проект не выбран')
-        self.project_path.setToolTip(str(root) if root is not None else '')
+        self.project_path.set_path(str(root) if root is not None else '')
         datasets = _dataset_count(root, self.context.linked_datasets)
         runs = _run_count(root)
         self.buttons['datasets'].setText(f'Датасеты · {datasets}')

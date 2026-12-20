@@ -245,7 +245,7 @@ class PreprocessingScreen(BaseScreen):
 
         right = QVBoxLayout()
         right.setSpacing(20)
-        right.addWidget(self._build_save_card(), 1)
+        right.addWidget(self._build_save_card())
         right.addWidget(self._build_status_card(), 1)
         columns.addLayout(right, 1)
 
@@ -274,7 +274,6 @@ class PreprocessingScreen(BaseScreen):
         self.input_button = QPushButton('Выберите папку')
         self.input_button.setObjectName('primaryButton')
         self.input_button.setFixedWidth(180)
-        self.input_button.setStyleSheet('font-size: 16px; font-weight: 400;')
         self.input_button.clicked.connect(self.select_input_dir)
 
         drop_layout.addWidget(drop_text1, alignment=Qt.AlignmentFlag.AlignCenter)
@@ -334,6 +333,8 @@ class PreprocessingScreen(BaseScreen):
             icon_name='gear.svg',
         )
         self.save_card = card
+        layout.setSpacing(8)
+        layout.setContentsMargins(18, 16, 18, 16)
 
         path_label = QLabel('Папка для хранения результатов')
         path_label.setObjectName('pathCaption')
@@ -355,12 +356,9 @@ class PreprocessingScreen(BaseScreen):
         path_row.addWidget(self.output_label, 1)
         path_row.addWidget(self.output_button)
         layout.addLayout(path_row)
-        layout.addSpacing(10)
-
         self.optimize_button = QPushButton('Оптимизировать данные')
         self.optimize_button.setObjectName('primaryButton')
-        self.optimize_button.setMinimumHeight(50)
-        self.optimize_button.setStyleSheet('font-weight: 400;')
+        self.optimize_button.setMinimumHeight(40)
         self.optimize_button.clicked.connect(self.start_optimization)
         layout.addWidget(self.optimize_button)
 

@@ -92,7 +92,7 @@ QOpenGLWidget#pointCloudCanvas {
 }
 
 QPushButton#viewerPrimaryButton,
-QPushButton#primaryButton {
+QDialog#pointCloudViewer QPushButton#primaryButton {
     background-color: #3867F5;
     color: #FFFFFF;
     border: none;
@@ -103,12 +103,12 @@ QPushButton#primaryButton {
 }
 
 QPushButton#viewerPrimaryButton:hover,
-QPushButton#primaryButton:hover {
+QDialog#pointCloudViewer QPushButton#primaryButton:hover {
     background-color: #2F59DC;
 }
 
 QPushButton#viewerSecondaryButton,
-QPushButton#secondaryButton,
+QDialog#pointCloudViewer QPushButton#secondaryButton,
 QPushButton#viewerMiniButton,
 QPushButton#viewerToolButton {
     background-color: #FFFFFF;
@@ -121,7 +121,7 @@ QPushButton#viewerToolButton {
 }
 
 QPushButton#viewerSecondaryButton:hover,
-QPushButton#secondaryButton:hover,
+QDialog#pointCloudViewer QPushButton#secondaryButton:hover,
 QPushButton#viewerMiniButton:hover,
 QPushButton#viewerToolButton:hover {
     background-color: #EEF3FF;
@@ -184,7 +184,7 @@ QPushButton#viewerCameraIconButton {
     padding: 6px;
 }
 
-QDoubleSpinBox#viewerCameraSpin {
+QDialog#pointCloudViewer QDoubleSpinBox#viewerCameraSpin {
     min-height: 20px;
     padding: 6px 7px;
     font-size: 11px;
@@ -200,7 +200,7 @@ QFrame#viewerCameraSeparator {
 }
 
 QPushButton#viewerSecondaryButton:disabled,
-QPushButton#secondaryButton:disabled {
+QDialog#pointCloudViewer QPushButton#secondaryButton:disabled {
     background-color: #F5F7FA;
     border-color: #E5E9F0;
     color: #A0A8B5;
@@ -323,8 +323,8 @@ QScrollArea#viewerControlsScroll QScrollBar::sub-page:vertical {
     height: 0;
 }
 
-QComboBox,
-QDoubleSpinBox {
+QDialog#pointCloudViewer QComboBox,
+QDialog#pointCloudViewer QDoubleSpinBox {
     background-color: #F7F9FC;
     color: #343A46;
     border: 1px solid #DDE4EE;
@@ -333,8 +333,8 @@ QDoubleSpinBox {
     padding: 7px 9px;
 }
 
-QDoubleSpinBox#viewerClassSize,
-QDoubleSpinBox#viewerClassMultiplier {
+QDialog#pointCloudViewer QDoubleSpinBox#viewerClassSize,
+QDialog#pointCloudViewer QDoubleSpinBox#viewerClassMultiplier {
     min-width: 58px;
     max-width: 74px;
     padding-left: 5px;
@@ -378,14 +378,14 @@ QMenu#viewerCameraMenu::separator {
     margin: 5px 8px;
 }
 
-QComboBox:hover,
-QDoubleSpinBox:hover,
-QComboBox:focus,
-QDoubleSpinBox:focus {
+QDialog#pointCloudViewer QComboBox:hover,
+QDialog#pointCloudViewer QDoubleSpinBox:hover,
+QDialog#pointCloudViewer QComboBox:focus,
+QDialog#pointCloudViewer QDoubleSpinBox:focus {
     border-color: #8EAAF9;
 }
 
-QComboBox QAbstractItemView {
+QDialog#pointCloudViewer QComboBox QAbstractItemView {
     background-color: #FFFFFF;
     color: #343A46;
     border: 1px solid #DDE4EE;
@@ -394,12 +394,12 @@ QComboBox QAbstractItemView {
     padding: 4px;
 }
 
-QCheckBox {
+QDialog#pointCloudViewer QCheckBox {
     color: #343A46;
     spacing: 7px;
 }
 
-QCheckBox::indicator {
+QDialog#pointCloudViewer QCheckBox::indicator {
     width: 16px;
     height: 16px;
     border: 1px solid #B9C4D3;
@@ -407,7 +407,7 @@ QCheckBox::indicator {
     background-color: #FFFFFF;
 }
 
-QCheckBox::indicator:checked {
+QDialog#pointCloudViewer QCheckBox::indicator:checked {
     background-color: #3867F5;
     border-color: #3867F5;
 }

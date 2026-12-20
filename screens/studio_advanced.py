@@ -69,7 +69,36 @@ from studio_data import (
 )
 from studio_dialogs import LaunchDialog, TestModelDialog, write_json_exclusive
 from studio_processes import ManagedProcess
-from studio_widgets import open_in_file_manager
+from studio_widgets import action_icon, open_in_file_manager
+
+
+def _metric_table(rows: int = 0, columns: int = 0) -> QTableWidget:
+    table = QTableWidget(rows, columns)
+    table.setShowGrid(False)
+    table.setWordWrap(False)
+    table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+    table.verticalHeader().setVisible(False)
+    table.verticalHeader().setDefaultSectionSize(32)
+    table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+    table.horizontalHeader().setMinimumSectionSize(60)
+    if (rows, columns) == (2, 2):
+        table.setObjectName('matrix')
+        table.setHorizontalHeaderLabels(('Пред. фон', 'Пред. цель'))
+        table.setVerticalHeaderLabels(('Ист. фон', 'Ист. цель'))
+        table.verticalHeader().setVisible(True)
+        table.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        table.setMinimumHeight(92)
+        table.horizontalHeader().setMinimumSectionSize(54)
+        table.setMaximumHeight(130)
+    return table
+
+
+def _metric_item(text: str) -> QTableWidgetItem:
+    item = QTableWidgetItem(text)
+    item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+    item.setToolTip(text)
+    return item
+
 
 TARGET_CLASS_IDS = {
     'ground': (2,),
@@ -303,7 +332,11 @@ class SeriesChart(QWidget):
             finite_values.append(self.baseline)
         if not finite_values:
             painter.setPen(muted)
-            painter.drawText(area, Qt.AlignmentFlag.AlignCenter, self.empty_message)
+            painter.drawText(
+                QRectF(self.rect()).adjusted(12, 4, -12, -4),
+                Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap,
+                self.empty_message,
+            )
             return
         minimum = min(finite_values)
         maximum = max(finite_values)
@@ -408,21 +441,27 @@ class AdvancedRunsPage(StudioPage):
         content = QHBoxLayout()
         content.setSpacing(12)
         left, left_layout = panel()
-        left.setMinimumWidth(280)
+        left.setMinimumWidth(214)
         left.setMaximumWidth(350)
         left_layout.addWidget(title_label('Прогоны'))
         hint = QLabel('Ctrl/⌘ + щелчок — сравнить')
         hint.setObjectName('mutedText')
+        hint.setWordWrap(True)
         left_layout.addWidget(hint)
         self.run_list = QListWidget()
+        self.run_list.setWordWrap(True)
         self.run_list.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.run_list.itemSelectionChanged.connect(self.show_selection)
         left_layout.addWidget(self.run_list, 1)
-        content.addWidget(left)
+        content.addWidget(left, 22)
 
         center, center_layout = panel()
+        center_layout.setSpacing(5)
+        center_layout.setContentsMargins(12, 12, 12, 12)
         self.heading = title_label('Прогон не выбран')
+        self.heading.setWordWrap(True)
         self.summary = QLabel('')
+        self.summary.setProperty('compact', True)
         self.summary.setObjectName('runSummary')
         self.summary.setWordWrap(True)
         center_layout.addWidget(self.heading)
@@ -436,41 +475,42 @@ class AdvancedRunsPage(StudioPage):
         chart_header.addWidget(self.chart_selector)
         center_layout.addLayout(chart_header)
         self.chart = SeriesChart()
-        center_layout.addWidget(self.chart)
-        self.metrics_table = QTableWidget(2, 5)
+        self.chart.setMinimumHeight(144)
+        center_layout.addWidget(self.chart, 2)
+        self.metrics_table = _metric_table(2, 5)
         self.metrics_table.setHorizontalHeaderLabels(
             ('Выборка', 'IoU', 'F1', 'Precision', 'Recall')
         )
-        self.metrics_table.verticalHeader().setVisible(False)
-        self.metrics_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.metrics_table.horizontalHeader().setSectionResizeMode(
-            QHeaderView.ResizeMode.Stretch
+            0, QHeaderView.ResizeMode.ResizeToContents
         )
-        self.metrics_table.setMaximumHeight(105)
+        self.metrics_table.setFixedHeight(102)
+        self.metrics_table.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         center_layout.addWidget(self.metrics_table)
         confusion_row = QHBoxLayout()
         train_box, train_layout = panel()
-        train_layout.setContentsMargins(10, 8, 10, 8)
+        train_layout.setContentsMargins(8, 5, 8, 5)
+        train_layout.setSpacing(3)
         train_layout.addWidget(title_label('Матрица ошибок · обучение', 'sectionLabel'))
-        self.train_confusion = self._confusion_table()
+        self.train_confusion = _metric_table(2, 2)
         train_layout.addWidget(self.train_confusion)
         val_box, val_layout = panel()
-        val_layout.setContentsMargins(10, 8, 10, 8)
+        val_layout.setContentsMargins(8, 5, 8, 5)
+        val_layout.setSpacing(3)
         val_layout.addWidget(title_label('Матрица ошибок · валидация', 'sectionLabel'))
-        self.val_confusion = self._confusion_table()
+        self.val_confusion = _metric_table(2, 2)
         val_layout.addWidget(self.val_confusion)
         confusion_row.addWidget(train_box, 1)
         confusion_row.addWidget(val_box, 1)
         center_layout.addLayout(confusion_row)
-        self.table = QTableWidget()
-        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.table = _metric_table()
+        self.table.horizontalHeader().setMinimumSectionSize(84)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        self.table.verticalHeader().setVisible(False)
         center_layout.addWidget(self.table, 1)
-        content.addWidget(center, 1)
+        content.addWidget(center, 54)
 
         right, right_layout = panel()
-        right.setMinimumWidth(290)
+        right.setMinimumWidth(224)
         right.setMaximumWidth(370)
         right_layout.addWidget(title_label('Действия'))
         self.params = QPlainTextEdit()
@@ -500,30 +540,20 @@ class AdvancedRunsPage(StudioPage):
         self.delete_button = QPushButton('Удалить в корзину')
         self.delete_button.setObjectName('dangerButton')
         self.delete_button.clicked.connect(self.delete_run)
-        for button in (
-            save_note,
-            self.continue_button,
-            self.export_button,
-            self.final_button,
-            self.folder_button,
-            self.delete_button,
+        for button, name in (
+            (save_note, 'save'),
+            (self.continue_button, 'continue'),
+            (self.export_button, 'export'),
+            (self.final_button, 'start'),
+            (self.folder_button, 'folder-open'),
+            (self.delete_button, 'trash'),
         ):
+            action_icon(button, name, context)
             right_layout.addWidget(button)
-        content.addWidget(right)
+        content.addWidget(right, 24)
         self.root.addLayout(content, 1)
         self._displayed_run: RunInfo | None = None
         self.refresh()
-
-    @staticmethod
-    def _confusion_table() -> QTableWidget:
-        table = QTableWidget(2, 2)
-        table.setHorizontalHeaderLabels(('Пред. фон', 'Пред. цель'))
-        table.setVerticalHeaderLabels(('Ист. фон', 'Ист. цель'))
-        table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-        table.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-        table.setMaximumHeight(130)
-        return table
 
     def selected_runs(self) -> list[RunInfo]:
         return [
@@ -544,7 +574,7 @@ class AdvancedRunsPage(StudioPage):
         for run in self.runs:
             f1 = f'F1 {run.best_f1:.4f}' if run.best_f1 is not None else 'F1 —'
             complete = sum(row.get('state', '').upper() == 'COMPLETE' for row in run.trials)
-            item = QListWidgetItem(f'{run.name}\n{run.status} · {f1} · trials {complete}/{len(run.trials)}')
+            item = QListWidgetItem(f'{run.name}\n{run.status} · {f1}\nTrials: {complete}/{len(run.trials)}')
             item.setToolTip(str(run.path))
             self.run_list.addItem(item)
             if run.name in selected_names:
@@ -556,6 +586,7 @@ class AdvancedRunsPage(StudioPage):
 
     def show_selection(self) -> None:
         runs = self.selected_runs()
+        self.table.setVisible(len(runs) > 1 or bool(runs and runs[0].trials))
         enabled = len(runs) == 1
         for button in (
             self.continue_button,
@@ -615,7 +646,7 @@ class AdvancedRunsPage(StudioPage):
         self.table.setRowCount(len(run.trials))
         for row_index, values in enumerate(sorted(run.trials, key=_trial_score, reverse=True)):
             for column, key in enumerate(columns):
-                self.table.setItem(row_index, column, QTableWidgetItem(values.get(key, '')))
+                self.table.setItem(row_index, column, _metric_item(values.get(key, '')))
         self._populate_run_metrics(run)
         self.update_chart()
         params = _best_params(run)
@@ -633,7 +664,7 @@ class AdvancedRunsPage(StudioPage):
         self.table.setHorizontalHeaderLabels(['Поле', *(run.name for run in runs)])
         self.table.setRowCount(len(rows))
         for row_index, key in enumerate(rows):
-            self.table.setItem(row_index, 0, QTableWidgetItem(key))
+            self.table.setItem(row_index, 0, _metric_item(key))
             row_values: list[float] = []
             for column, run in enumerate(runs, 1):
                 values = {
@@ -654,7 +685,7 @@ class AdvancedRunsPage(StudioPage):
                 if isinstance(value, float):
                     row_values.append(value)
                 text = f'{value:.4f}' if isinstance(value, float) else str(value or '—')
-                self.table.setItem(row_index, column, QTableWidgetItem(text))
+                self.table.setItem(row_index, column, _metric_item(text))
             if key in {'best_iou', 'best_f1', 'precision', 'recall', 'gap'} and row_values:
                 best = max(row_values)
                 for column in range(1, len(runs) + 1):
@@ -734,11 +765,11 @@ class AdvancedRunsPage(StudioPage):
         if not val:
             val = run.best
         for row, (name, metrics) in enumerate((('Обучение', train), ('Валидация', val))):
-            self.metrics_table.setItem(row, 0, QTableWidgetItem(name))
+            self.metrics_table.setItem(row, 0, _metric_item(name))
             for column, key in enumerate(('iou', 'f1', 'precision', 'recall'), 1):
                 value = metrics.get(key) if isinstance(metrics, dict) else None
                 text = f'{float(value):.4f}' if isinstance(value, (int, float)) else '—'
-                self.metrics_table.setItem(row, column, QTableWidgetItem(text))
+                self.metrics_table.setItem(row, column, _metric_item(text))
         self._set_confusion(self.train_confusion, train.get('confusion') if isinstance(train, dict) else None)
         self._set_confusion(self.val_confusion, val.get('confusion') if isinstance(val, dict) else None)
 
@@ -751,12 +782,13 @@ class AdvancedRunsPage(StudioPage):
                     text = f'{value:,}'.replace(',', ' ')
                 except (IndexError, TypeError, ValueError):
                     text = '—'
-                table.setItem(row, column, QTableWidgetItem(text))
+                table.setItem(row, column, _metric_item(text))
 
     def _clear_run_details(self) -> None:
         for row in range(2):
             for column in range(5):
-                self.metrics_table.setItem(row, column, QTableWidgetItem('—'))
+                text = ('Обучение', 'Валидация')[row] if column == 0 else '—'
+                self.metrics_table.setItem(row, column, _metric_item(text))
         self._set_confusion(self.train_confusion, None)
         self._set_confusion(self.val_confusion, None)
 
@@ -892,7 +924,7 @@ class AdvancedLivePage(StudioPage):
         body = QHBoxLayout()
         body.setSpacing(12)
         left, left_layout = panel()
-        left.setMinimumWidth(270)
+        left.setMinimumWidth(275)
         left.setMaximumWidth(350)
         left_layout.addWidget(title_label('Процессы'))
         self.process_list = QListWidget()
@@ -912,7 +944,8 @@ class AdvancedLivePage(StudioPage):
 
         center, center_layout = panel()
         header = QHBoxLayout()
-        self.heading = title_label('Активных процессов нет')
+        self.heading = title_label('Нет процессов')
+        self.heading.setWordWrap(True)
         self.autoscroll = QCheckBox('Автопрокрутка')
         self.autoscroll.setChecked(True)
         header.addWidget(self.heading)
@@ -925,16 +958,15 @@ class AdvancedLivePage(StudioPage):
         center_layout.addWidget(self.summary)
         self.chart = SeriesChart()
         center_layout.addWidget(self.chart)
-        self.trials = QTableWidget(0, 5)
+        self.trials = _metric_table(0, 5)
         self.trials.setHorizontalHeaderLabels(['Trial', 'Эпоха', 'F1', 'Baseline', 'Отрыв'])
-        self.trials.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.trials.verticalHeader().setVisible(False)
         self.trials.setMaximumHeight(190)
+        self.trials.horizontalHeader().setMinimumSectionSize(51)
         center_layout.addWidget(self.trials)
         body.addWidget(center, 1)
 
         log_card, log_layout = panel()
-        log_card.setMinimumWidth(420)
+        log_card.setMinimumWidth(325)
         log_header = QHBoxLayout()
         log_header.addWidget(title_label('Лента событий'))
         copy = QPushButton('Копировать')
@@ -946,7 +978,7 @@ class AdvancedLivePage(StudioPage):
         self.log = QPlainTextEdit()
         self.log.setObjectName('liveLog')
         self.log.setReadOnly(True)
-        self.log.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+        self.log.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
         log_layout.addWidget(self.log, 1)
         continue_button = QPushButton('Продолжить в форме')
         continue_button.setObjectName('secondaryButton')
@@ -987,7 +1019,7 @@ class AdvancedLivePage(StudioPage):
             self.process_list.setCurrentRow(min(max(current, 0), len(self.context.processes.processes) - 1))
             self.select_process(self.process_list.currentRow())
         else:
-            self.heading.setText('Активных процессов нет')
+            self.heading.setText('Нет процессов')
             self.summary.setText('Нет Live-метрик: запустите обучение или тест.')
             self.log.clear()
             self.chart.set_values([])
@@ -1050,7 +1082,7 @@ class AdvancedLivePage(StudioPage):
             )
             for column, value in enumerate(values):
                 display = f'{value:.4f}' if isinstance(value, float) else ('—' if value is None else str(value))
-                self.trials.setItem(row, column, QTableWidgetItem(display))
+                self.trials.setItem(row, column, _metric_item(display))
         self._set_colored_log(text)
 
     def _render_prediction_process(
@@ -1093,7 +1125,7 @@ class AdvancedLivePage(StudioPage):
                     if isinstance(value, float)
                     else ('—' if value is None else str(value))
                 )
-                self.trials.setItem(row, column, QTableWidgetItem(display))
+                self.trials.setItem(row, column, _metric_item(display))
         self._set_colored_log(text)
 
     def _set_colored_log(self, text: str) -> None:
@@ -1198,7 +1230,7 @@ class AdvancedTestingPage(StudioPage):
         controls.setMinimumWidth(238)
         controls.setMaximumWidth(380)
         controls_layout.addWidget(title_label('Запуск теста'))
-        controls_layout.addWidget(QLabel('Модель'))
+        controls_layout.addWidget(title_label('Модель', 'fieldLabel'))
         self.model_combo = QComboBox()
         self.model_combo.setMinimumWidth(140)
         self.model_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
@@ -1207,12 +1239,12 @@ class AdvancedTestingPage(StudioPage):
         load.setObjectName('secondaryButton')
         load.clicked.connect(self.import_model)
         controls_layout.addWidget(load)
-        controls_layout.addWidget(QLabel('Датасет'))
+        controls_layout.addWidget(title_label('Датасет', 'fieldLabel'))
         self.dataset_combo = QComboBox()
         self.dataset_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.dataset_combo.currentIndexChanged.connect(self.update_scene_limit)
         controls_layout.addWidget(self.dataset_combo)
-        controls_layout.addWidget(QLabel('Число сцен'))
+        controls_layout.addWidget(title_label('Число сцен', 'fieldLabel'))
         self.scene_count = QSpinBox()
         self.scene_count.setRange(1, 1)
         controls_layout.addWidget(self.scene_count)
@@ -1244,20 +1276,9 @@ class AdvancedTestingPage(StudioPage):
         self.metrics.setObjectName('runSummary')
         self.metrics.setWordWrap(True)
         details_layout.addWidget(self.metrics)
-        self.confusion = QTableWidget(2, 2)
-        self.confusion.setHorizontalHeaderLabels(['Пред. фон', 'Пред. цель'])
-        self.confusion.setVerticalHeaderLabels(['Ист. фон', 'Ист. цель'])
-        self.confusion.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.confusion.horizontalHeader().setSectionResizeMode(
-            QHeaderView.ResizeMode.Stretch
-        )
-        self.confusion.verticalHeader().setSectionResizeMode(
-            QHeaderView.ResizeMode.Stretch
-        )
-        self.confusion.setMaximumHeight(150)
+        self.confusion = _metric_table(2, 2)
         details_layout.addWidget(self.confusion)
-        self.scene_table = QTableWidget()
-        self.scene_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.scene_table = _metric_table()
         self.scene_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.scene_table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.scene_table.horizontalHeader().setMinimumSectionSize(64)
@@ -1462,7 +1483,7 @@ class AdvancedTestingPage(StudioPage):
                     if isinstance(cell_value, float)
                     else str(cell_value)
                 )
-                item = QTableWidgetItem(text)
+                item = _metric_item(text)
                 if key == 'iou' and isinstance(cell_value, (int, float)):
                     color = '#DDF7E8' if cell_value >= 0.8 else '#FFF2CC' if cell_value >= 0.6 else '#FFE1E5'
                     item.setBackground(QBrush(QColor(color)))
@@ -1524,7 +1545,7 @@ class AdvancedTestingPage(StudioPage):
                         value = int(confusion[row][column])
                     except (IndexError, TypeError, ValueError):
                         value = 0
-                    item = QTableWidgetItem(f'{value:,}'.replace(',', ' '))
+                    item = _metric_item(f'{value:,}'.replace(',', ' '))
                     color = (
                         ERROR_COLORS[1]
                         if (row, column) == (0, 0)

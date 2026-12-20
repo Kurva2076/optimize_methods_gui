@@ -61,7 +61,7 @@ from studio_environment import (
     inspect_environment,
 )
 from studio_processes import ManagedProcess
-from studio_widgets import ProjectRequired, open_in_file_manager
+from studio_widgets import ProjectRequired, action_icon, open_in_file_manager
 
 
 def clear_layout(layout) -> None:
@@ -186,6 +186,7 @@ class ProjectsPage(StudioPage):
         choose = QPushButton('Открыть проект')
         choose.setObjectName('primaryButton')
         choose.clicked.connect(self.choose_project)
+        action_icon(choose, 'folder-open', context)
         self.add_header(
             'Проекты',
             'Для открытия папки со сценами используйте «Датасеты» → «Добавить папку».',
@@ -218,16 +219,27 @@ class ProjectsPage(StudioPage):
         folder_button = QPushButton('Показать в проводнике')
         folder_button.setObjectName('secondaryButton')
         folder_button.clicked.connect(self.open_folder)
-        favorite_button = QPushButton('★ / ☆ Избранное')
+        favorite_button = QPushButton('Избранное')
         favorite_button.setObjectName('secondaryButton')
         favorite_button.clicked.connect(self.toggle_favorite)
         remove_button = QPushButton('Убрать из недавних')
         remove_button.setObjectName('dangerButton')
         remove_button.clicked.connect(self.remove_recent)
-        buttons.addWidget(folder_button)
-        buttons.addWidget(favorite_button)
-        buttons.addWidget(remove_button)
-        buttons.addWidget(open_button)
+        for button, name in (
+            (open_button, 'open'),
+            (folder_button, 'folder-open'),
+            (favorite_button, 'favorite'),
+            (remove_button, 'remove-recent'),
+        ):
+            action_icon(button, name, context)
+            buttons.addWidget(button)
+        self.table.setShowGrid(False)
+        self.table.setWordWrap(False)
+        self.table.setTextElideMode(Qt.TextElideMode.ElideMiddle)
+        self.table.verticalHeader().setDefaultSectionSize(34)
+        self.table.horizontalHeaderItem(0).setTextAlignment(
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+        )
         layout.addLayout(buttons)
         self.root.addWidget(card, 1)
         self.context.favorites_changed.connect(self.refresh)
@@ -292,7 +304,7 @@ class ProjectsPage(StudioPage):
         projects.extend((path, 'Недавнее') for path in recent)
         self.table.setRowCount(len(projects))
         for row, (path, group) in enumerate(projects):
-            path_item = QTableWidgetItem(path.name)
+            path_item = QTableWidgetItem(str(path))
             path_item.setToolTip(str(path))
             path_item.setData(Qt.ItemDataRole.UserRole, str(path))
             state = QTableWidgetItem('Текущий' if path == current else 'Доступен')

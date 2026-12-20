@@ -132,7 +132,8 @@ def test_sidebar_counts_project_entities_and_shows_running_process(tmp_path: Pat
     sidebar = StudioSidebar(context)
     assert sidebar.buttons['datasets'].text() == 'Датасеты · 1'
     assert sidebar.buttons['runs'].text() == 'Запуски · 1'
-    assert sidebar.project_path.text() == str(root.resolve())
+    assert sidebar.project_path.toolTip() == str(root.resolve())
+    assert not sidebar.project_path.wordWrap()
 
     process = context.processes.create(
         'smoke',

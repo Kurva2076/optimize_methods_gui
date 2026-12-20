@@ -20,7 +20,11 @@ def test_application_uses_fusion_style_on_every_platform() -> None:
 def test_viewer_styles_leave_platform_controls_to_fusion() -> None:
     stylesheet = load_styles()
 
-    assert 'QComboBox::drop-down' not in stylesheet
+    scoped = [line for line in stylesheet.splitlines() if 'QComboBox::drop-down' in line]
+    assert scoped
+    for line in scoped:
+        for selector in line.rstrip(',').split(','):
+            assert selector.strip().startswith(('QFrame#studioCard ', 'QDialog#launchDialog '))
     assert 'QDoubleSpinBox::up-button' not in stylesheet
     assert 'QDoubleSpinBox::down-button' not in stylesheet
 

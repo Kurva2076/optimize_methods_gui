@@ -1,6 +1,7 @@
 from collections.abc import Iterable
 from pathlib import Path
 
+from PySide6.QtCore import QDir
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication, QStyleFactory
 
@@ -21,6 +22,7 @@ STYLE_FILES = [
 
 def load_styles(style_files: Iterable[Path] | None = None) -> str:
     """Загрузить все QSS-файлы или явно сообщить о неполной сборке."""
+    QDir.setSearchPaths('pcicons', [str(ICONS_DIR)])
     selected_files = tuple(STYLE_FILES if style_files is None else style_files)
     missing_files = [path for path in selected_files if not path.is_file()]
     if missing_files:

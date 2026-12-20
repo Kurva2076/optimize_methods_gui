@@ -152,6 +152,46 @@ QScrollBar::handle:vertical, QScrollBar::handle:horizontal {
     background: #405573;
     border-radius: 4px;
 }
+QMessageBox, QMessageBox QLabel, QFrame#studioCard QCheckBox, QLabel#environmentName,
+QFrame#studioCard QLabel#fieldLabel, QLabel#sectionLabel {
+    color: #D8E2F0;
+}
+QLabel#environmentValue { color: #90B8FF; }
+QFrame#studioCard QLineEdit:disabled, QFrame#studioCard QComboBox:disabled,
+QFrame#studioCard QSpinBox:disabled, QFrame#studioCard QDoubleSpinBox:disabled,
+QFrame#studioCard QPlainTextEdit:disabled, QDialog#launchDialog QLineEdit:disabled,
+QDialog#launchDialog QAbstractSpinBox:disabled, QDialog#launchDialog QComboBox:disabled {
+    color: #AEBDD1;
+    background: #19263B;
+    border-color: #30425E;
+}
+QFrame#studioCard QAbstractSpinBox QLineEdit:disabled { background: transparent; }
+QWidget#studioWorkspace QPushButton#primaryButton:disabled,
+QDialog#launchDialog QPushButton#primaryButton:disabled {
+    background: #283C60;
+    color: #B5C9E9;
+}
+QPushButton#secondaryButton:disabled, QPushButton#dangerButton:disabled,
+QFrame#studioCard QCheckBox:disabled, QDialog#launchDialog QCheckBox:disabled {
+    color: #99ACC7;
+}
+QFrame#studioCard QCheckBox::indicator:unchecked, QDialog#launchDialog QCheckBox::indicator:unchecked {
+    background: #0F192A;
+    border-color: #7188A8;
+}
+QFrame#studioCard QScrollBar::handle:horizontal, QFrame#studioCard QScrollBar::handle:vertical {
+    background: #526B8D;
+}
+QFrame#studioCard QScrollBar::handle:hover { background: #8098B8; }
+QFrame#studioCard QTableWidget QHeaderView::section:vertical {
+    border-right-color: #2C3E59;
+}
+QFrame#studioCard QComboBox QAbstractItemView {
+    background: #162238;
+    color: #E6EDF7;
+    border: 1px solid #405573;
+}
+QFrame#studioCard QListWidget::item:hover { background: #203458; }
 QToolTip {
     background: #18263C;
     color: #F4F7FB;
@@ -163,7 +203,12 @@ QToolTip {
 def stylesheet_for(theme: str) -> str:
     if theme not in {'light', 'dark'}:
         raise ValueError(f'Неизвестная тема: {theme}')
-    return load_styles() + ('\n' + DARK_STYLES if theme == 'dark' else '')
+    styles = load_styles()
+    if theme == 'dark':
+        for name in ('expand', 'collapse'):
+            styles = styles.replace(f'pcicons:{name}.svg', f'pcicons:{name}-dark.svg')
+        styles += '\n' + DARK_STYLES
+    return styles
 
 
 def apply_studio_theme(theme: str, app: QApplication | None = None) -> None:
