@@ -10,6 +10,7 @@ $ProjectRoot = [System.IO.Path]::GetFullPath($ProjectRoot)
 $VenvRoot = Join-Path $ProjectRoot '.venv311'
 $Python = Join-Path $VenvRoot 'Scripts\python.exe'
 
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 $env:PYTHONUTF8 = '1'
 $env:PYTHON_MANAGER_AUTOMATIC_INSTALL = 'false'
 $Runtime = Join-Path $env:LOCALAPPDATA 'PointCloud\Python\cpython-3.11.18-20261215'
@@ -46,7 +47,16 @@ function Install-PortablePython {
         Write-Output '=== Downloading Python 3.11.18 x64'
         [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
         Invoke-WebRequest -UseBasicParsing -Uri $Url -OutFile $Archive -TimeoutSec 240
-        if ((Get-FileHash -LiteralPath $Archive -Algorithm SHA256).Hash -ne $Sha256) {
+        # Get-FileHash may be unavailable in a minimal PowerShell session.
+        $Hasher = [Security.Cryptography.SHA256]::Create()
+        $Stream = [IO.File]::OpenRead($Archive)
+        try {
+            $Digest = [BitConverter]::ToString($Hasher.ComputeHash($Stream)).Replace('-', '')
+        } finally {
+            $Stream.Dispose()
+            $Hasher.Dispose()
+        }
+        if ($Digest -ne $Sha256) {
             throw 'Python archive SHA256 mismatch. Installation cancelled.'
         }
         Write-Output '=== Extracting Python'
@@ -94,9 +104,9 @@ if (-not (Test-Python311 $Python)) {
         [IO.Directory]::Move($VenvRoot, $Backup)
     }
     Write-Output "=== Creating .venv311 using $Base"
-    Invoke-Checked $Base @Selector -I -m venv $VenvRoot
+    Invoke-Checked $Base @Selector -I -X utf8 -m venv $VenvRoot
 }
-Invoke-Checked $Python -I -m ensurepip --upgrade
+Invoke-Checked $Python -I -X utf8 -m ensurepip --upgrade
 
 $Build = 'cpu'
 if (Get-Command nvidia-smi -ErrorAction SilentlyContinue) {
@@ -105,13 +115,13 @@ if (Get-Command nvidia-smi -ErrorAction SilentlyContinue) {
 }
 
 Write-Output "=== Installing PyTorch 2.8.0 ($Build)"
-Invoke-Checked $Python -I -m pip install --upgrade pip
+Invoke-Checked $Python -I -X utf8 -m pip install --upgrade pip
 $PipMode = @()
 if ($Force) { $PipMode += '--force-reinstall' }
-Invoke-Checked $Python -I -m pip install @PipMode 'torch==2.8.0' --index-url "https://download.pytorch.org/whl/$Build"
+Invoke-Checked $Python -I -X utf8 -m pip install @PipMode 'torch==2.8.0' --index-url "https://download.pytorch.org/whl/$Build"
 Write-Output '=== Installing PyG and ML packages'
-Invoke-Checked $Python -I -m pip install @PipMode --no-index pyg-lib -f "https://data.pyg.org/whl/torch-2.8.0+$Build.html"
-Invoke-Checked $Python -I -m pip install @PipMode 'torch-geometric' 'torch-pointcloud==0.0.16' 'optuna' 'numpy' 'scipy'
+Invoke-Checked $Python -I -X utf8 -m pip install @PipMode --no-index pyg-lib -f "https://data.pyg.org/whl/torch-2.8.0+$Build.html"
+Invoke-Checked $Python -I -X utf8 -m pip install @PipMode 'torch-geometric' 'torch-pointcloud==0.0.16' 'optuna' 'numpy' 'scipy'
 
 Write-Output '=== Verifying packages'
 Invoke-Checked $Python -I -c "import torch,pyg_lib,torch_geometric,torch_pointcloud,optuna,numpy,scipy; print('torch',torch.__version__,'cuda',torch.cuda.is_available()); print('optuna',optuna.__version__,'numpy',numpy.__version__)"

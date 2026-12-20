@@ -64,4 +64,5 @@ jobs:
         shell: pwsh
         env:
           MLSTUDIO_TEST_INSTALL: '1'
+          PYTHONUTF8: '1'
         run: python -m pytest -q -s tests/test_studio_shell.py -k test_windows_install_button --basetemp "$env:RUNNER_TEMP\ml"
