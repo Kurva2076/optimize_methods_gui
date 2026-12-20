@@ -80,6 +80,12 @@ def main() -> None:
         arguments.output_dir,
     )
     if arguments.smoke_test:
+        from fuse_scene import find_runs
+        from resources import BASE_DIR
+        find_runs(BASE_DIR / 'assets' / 'fusion')
+        for script in ('fuse_scene.py', 'fusion_inference.py', 'compare_scene.py', 'predict_scene.py'):
+            if not (BASE_DIR / script).is_file():
+                raise FileNotFoundError(script)
         app.processEvents()
         window.close()
         return

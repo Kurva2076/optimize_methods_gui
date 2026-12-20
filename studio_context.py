@@ -2,20 +2,22 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QSettings, Signal
+from PySide6.QtCore import QObject, QSettings, QStandardPaths, Signal
 
-from studio_data import is_project
+from studio_data import is_project, scan_datasets
 from studio_processes import ProcessRegistry
 
 
 class StudioContext(QObject):
     project_changed = Signal(object)
+    datasets_changed = Signal()
     recent_projects_changed = Signal()
     favorites_changed = Signal()
     theme_changed = Signal(str)
@@ -41,6 +43,44 @@ class StudioContext(QObject):
             )
             if is_project(application_root):
                 self.project_root = application_root
+            elif getattr(sys, 'frozen', False):
+                self.project_root = self._standalone_project()
+
+    @staticmethod
+    def _standalone_project() -> Path:
+        # EXE распаковывается во временную папку. Проект и окружение должны пережить перезапуск.
+        base = Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation))
+        root = base / 'PointCloud' / 'workspace'
+        source = Path(__file__).resolve().parent
+        files = ['hpo_pointnet.py', 'predict_scene.py', 'run_all.py', 'summary_report.py']
+        files.extend(str(path.relative_to(source)) for path in (source / 'hpo_core').glob('*.py'))
+        for name in files:
+            dest = root / name
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            if not dest.is_file() or dest.read_bytes() != (source / name).read_bytes():
+                shutil.copyfile(source / name, dest)
+        return root
+
+    @property
+    def _datasets_key(self) -> str:
+        key = hashlib.sha256(str(self.project_root).encode()).hexdigest()
+        return f'datasets/{key}'
+
+    @property
+    def linked_datasets(self) -> list[Path]:
+        values = self.settings.value(self._datasets_key, [], type=list)
+        return [Path(value) for value in values if isinstance(value, str) and value]
+
+    def link_dataset(self, path: Path, *, remove: bool = False) -> None:
+        path = path.resolve()
+        paths = [str(p) for p in self.linked_datasets if p != path]
+        if not remove:
+            paths.insert(0, str(path))
+        self.settings.setValue(self._datasets_key, paths)
+        self.datasets_changed.emit()
+
+    def datasets(self):
+        return scan_datasets(self.project_root, self.linked_datasets) if self.project_root else []
 
     @property
     def recent_projects(self) -> list[Path]:

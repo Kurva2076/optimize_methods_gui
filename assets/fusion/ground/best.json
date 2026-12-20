@@ -1,0 +1,20 @@
+{
+  "target": "ground",
+  "features": "xyz_hag",
+  "target_ids": [
+    2
+  ],
+  "patch_points": 16384,
+  "seed": 42,
+  "params": {
+    "lr": 0.0056663395299075305,
+    "weight_decay": 5.319658531664029e-05,
+    "dropout": 0.20142094118718473,
+    "batch_size": 2,
+    "n_sa_layers": 2,
+    "n_points_l0": 2572,
+    "radius_l0": 0.05002983986127715,
+    "nsample": 22,
+    "use_MSG": true
+  }
+}

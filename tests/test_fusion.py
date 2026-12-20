@@ -1,0 +1,192 @@
+import hashlib
+import json
+import sys
+import time
+
+import numpy as np
+import pytest
+from PySide6.QtCore import QSettings
+from PySide6.QtWidgets import QApplication
+
+from fuse_scene import TARGETS, combine, find_runs, main
+from screens.fusion import BUILTIN, FusionPage
+from screens.studio import DatasetsPage
+from screens.studio_advanced import AdvancedTestingPage
+from studio_context import StudioContext
+from studio_data import read_dataset
+
+
+@pytest.fixture
+def studio(tmp_path):
+    app = QApplication.instance() or QApplication([])
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    root = tmp_path / "project"
+    root.mkdir()
+    (root / "hpo_pointnet.py").touch()
+    context = StudioContext(settings=settings)
+    context.set_project(root)
+    folder = tmp_path / "Новые сцены"
+    folder.mkdir()
+    for i in range(1, 5):
+        points = np.arange(9 * (20 + i), dtype="f").reshape(-1, 9)
+        points[:, 0] = 2
+        np.save(folder / f"{i:03}_cleaned.npy", points)
+    context.link_dataset(folder)
+    yield context, folder
+    app.processEvents()
+
+
+def test_arbitrary_dataset_names_and_rejected_files(studio):
+    context, folder = studio
+    (folder / "broken.npy").write_bytes(b"bad")
+    np.save(folder / "prediction.npy", np.zeros(2))
+    info = read_dataset(folder)
+    assert len(info.rejected) == 2
+    assert len(info.scenes) == 4
+    assert not (folder / "hpo_pointnet.py").exists()
+    assert StudioContext(settings=context.settings).datasets() == [info]
+    context.link_dataset(folder, remove=True)
+    assert not context.datasets()
+    assert info.scenes[0].path.is_file()
+
+
+def test_rapid_selection_keeps_last_scene(studio):
+    context, folder = studio
+    page = DatasetsPage(context)
+    page.refresh()
+    for row in (1, 0, 3, 1, 2):
+        page.scene_table.setCurrentCell(row, 0)
+    deadline = time.monotonic() + 6
+    while page._preview_thread and time.monotonic() < deadline:
+        QApplication.processEvents()
+        time.sleep(0.01)
+    assert page._preview_thread is None
+    assert page.canvas.cloud.path == (folder / "003_cleaned.npy").resolve()
+    page.deleteLater()
+
+
+def test_result_relocation_missing_prediction_and_stale_cloud(studio):
+    context, _folder = studio
+    path = context.project_root / "tests"
+    path.mkdir()
+    scenes = []
+    for i in range(1, 6):
+        name = f"{i:03}_cleaned.npy"
+        scenes.append({"path": "D:\\old\\exports\\" + name, "scene": name})
+    scenes[3]["sha256"] = hashlib.sha256(b"other scene").hexdigest()
+    report = {"model": {"target": "ground"}, "scenes": scenes}
+    (path / "scenes__run.json").write_text(json.dumps(report))
+    np.save(path / "001_cleaned__run.npy", np.ones(21))
+    np.save(path / "003_cleaned__run.npy", np.ones(200))
+    page = AdvancedTestingPage(context)
+    page.set_visual_mode("errors")
+    assert page.canvas.cloud.source_count == 21
+    page.scene_table.setCurrentCell(1, 0)
+    assert page.result_scene.currentIndex() == 1
+    assert page.canvas.cloud.source_count == 22
+    assert not page.mode_buttons["errors"].isEnabled()
+    assert "Нет прогноза" in page.legend.text()
+    page.result_scene.setCurrentIndex(2)
+    assert page.canvas.cloud.source_count == 23
+    assert page._prediction is None
+    for i in [3, 4]:
+        page.result_scene.setCurrentIndex(i)
+        assert page.canvas.cloud is None
+        assert page._cloud is None
+        assert not page.mode_buttons["prediction"].isEnabled()
+    page.result_scene.setCurrentIndex(0)
+    assert page.mode_buttons["prediction"].isEnabled()
+    assert page.canvas.cloud.path.name == "001_cleaned.npy"
+    page.deleteLater()
+
+
+def test_priority_validation_and_identity():
+    assert set(find_runs(BUILTIN)) == set(TARGETS)
+    hits = np.array([[1, 0, 1, 1, 0], [0, 0, 1, 1, 0], [0] * 5, [1] * 5], bool)
+    covered = np.array([True, True, True, False])
+    scores = np.tile([0.1, 0, 0.3, 0.7, 0.8], (4, 1))
+    order = ("building", "vegetation", "noise", "ground", "water")
+    assert combine(hits, covered)[0].tolist() == [7, 3, 0, 255]
+    assert combine(hits, covered, priority=order)[0].tolist() == [6, 6, 0, 255]
+    assert combine(hits, covered, scores, True)[0].tolist() == [7, 6, 0, 255]
+    assert combine(hits, covered, scores, priority=order)[0].tolist() == [6, 6, 0, 255]
+    scores[:, 2] = 0.9
+    assert combine(hits, covered, scores, True, priority=order)[0].tolist() == [
+        3,
+        3,
+        0,
+        255,
+    ]
+    with pytest.raises(ValueError):
+        combine(hits, covered, priority=["noise"] * 5)
+
+
+def test_gui_keeps_thresholds_per_class_and_scene(studio):
+    context, _ = studio
+    page = FusionPage(context)
+    page.spins[0].setValue(0.345)
+    page.move_priority(0, 1)
+    page.save_settings()
+    page.source.setCurrentIndex(1)
+    assert page.thresholds()["noise"] == 0.24
+    page.source.setCurrentIndex(0)
+    assert page.priority[1] == "noise"
+    assert page.thresholds()["noise"] == 0.345
+    page.method.setCurrentIndex(page.method.findData("margin"))
+    assert all(not button.isEnabled() for button, _, _ in page.arrows)
+    page.reset_settings()
+    assert tuple(page.priority) == TARGETS
+    page.deleteLater()
+
+
+def test_recombine_no_torch_and_compare(monkeypatch, tmp_path):
+    xyz = np.arange(12, dtype="f").reshape(4, 3)
+    source = tmp_path / "original.npy"
+    np.save(source, np.column_stack(([2, 9, 5, 6], xyz)))
+    cache = tmp_path / "probs.npz"
+    np.savez(
+        cache,
+        source=str(source),
+        xyz=xyz,
+        targets=TARGETS,
+        probabilities=np.array(
+            [
+                [0.6, 0, 0, 0, 0.9],
+                [0, 0.8, 0, 0, 0],
+                [0, 0, 0.8, 0.7, 0],
+                [0, 0, 0, 0.9, 0],
+            ]
+        ),
+        thresholds=np.full(5, 0.5),
+    )
+    result = tmp_path / "out" / "result.npz"
+    priority = ["ground", "noise", "water", "building", "vegetation"]
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "fuse_scene",
+            "--from-probs",
+            str(cache),
+            "--out",
+            str(result),
+            "--priority",
+            *priority,
+            "--compare-reference",
+            str(source),
+            "--classified-scene",
+            str(result.with_suffix(".npy")),
+        ],
+    )
+    main()
+    with np.load(result) as data:
+        assert data["labels"].tolist() == [2, 9, 6, 6]
+        assert list(data["priority"]) == priority
+    for method in ("roofs", "margin", "hierarchy"):
+        arr = np.load(result.parent / f"classified_{method}.npy")
+        assert np.array_equal(arr[:, 1:], xyz)
+        assert arr[:, 0].tolist() == [2, 9, 6 if method == "hierarchy" else 3, 6]
+    assert "IoU" in (result.parent / "comparison.csv").read_text(encoding="utf-8-sig")
+    np.save(source, np.column_stack(([2, 9, 5, 6], xyz[::-1])))
+    with pytest.raises(ValueError, match="XYZ"):
+        main()

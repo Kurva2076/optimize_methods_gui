@@ -46,6 +46,9 @@ if (-not $python) {
     --add-data 'hpo_core;hpo_core' `
     --add-data 'hpo_pointnet.py;.' `
     --add-data 'predict_scene.py;.' `
+    --add-data 'fuse_scene.py;.' `
+    --add-data 'fusion_inference.py;.' `
+    --add-data 'compare_scene.py;.' `
     --add-data 'run_all.py;.' `
     --add-data 'run_all.cmd;.' `
     --add-data 'run_all.ps1;.' `
@@ -57,6 +60,7 @@ if (-not $python) {
     --collect-all laspy `
     --collect-all lazrs `
     main.py
+if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed ($LASTEXITCODE)" }
 
 Write-Host ''
 Write-Host 'Windows executable is ready:' (Join-Path $PSScriptRoot 'dist\PointCloudMLStudio.exe')

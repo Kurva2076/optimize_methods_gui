@@ -32,6 +32,7 @@ class SceneInfo:
 class DatasetInfo:
     path: Path
     scenes: tuple[SceneInfo, ...]
+    rejected: tuple[str, ...] = ()
 
     @property
     def points(self) -> int:
@@ -90,6 +91,8 @@ def npy_shape(path: str | Path) -> tuple[int, ...]:
     """Прочитать форму массива без загрузки точек в оперативную память."""
     array = np.load(Path(path), mmap_mode='r', allow_pickle=False)
     try:
+        if array.dtype.kind not in 'iuf':
+            raise ValueError('ожидается числовой массив')
         return tuple(int(value) for value in array.shape)
     finally:
         mmap = getattr(array, '_mmap', None)
@@ -97,32 +100,29 @@ def npy_shape(path: str | Path) -> tuple[int, ...]:
             mmap.close()
 
 
-def scan_datasets(root: str | Path) -> list[DatasetInfo]:
-    project = Path(root).expanduser().resolve()
-    result: list[DatasetInfo] = []
-    candidates = sorted(
-        path for path in project.glob('exports*') if path.is_dir()
-    )
-    for directory in candidates:
-        scenes: list[SceneInfo] = []
-        for path in sorted(directory.glob('scene_*.npy')):
-            try:
-                shape = npy_shape(path)
-                if len(shape) != 2 or shape[0] <= 0 or shape[1] < 3:
-                    continue
-                scenes.append(
-                    SceneInfo(
-                        path=path,
-                        points=shape[0],
-                        columns=shape[1],
-                        bytes_on_disk=path.stat().st_size,
-                    )
-                )
-            except (OSError, ValueError):
-                continue
-        if scenes:
-            result.append(DatasetInfo(directory, tuple(scenes)))
-    return result
+def read_dataset(directory: Path) -> DatasetInfo:
+    """Читаем только заголовки NPY. Плоские массивы прогнозов не являются сценами."""
+    scenes = []
+    rejected = []
+    for path in sorted(directory.glob('*.npy')):
+        try:
+            shape = npy_shape(path)
+            if len(shape) != 2 or shape[0] <= 0 or shape[1] < 4:
+                raise ValueError('ожидается непустая таблица [класс, X, Y, Z, …]')
+            scenes.append(SceneInfo(path, shape[0], shape[1], path.stat().st_size))
+        except (OSError, ValueError, EOFError, AttributeError) as error:
+            rejected.append(f'{path.name} — {error}')
+    return DatasetInfo(directory, tuple(scenes), tuple(rejected))
+
+
+def dataset_directories(root: Path, linked: Iterable[Path] = ()) -> list[Path]:
+    folders = [*linked, *sorted(root.glob('exports*'))]
+    return list(dict.fromkeys(path.resolve() for path in folders if path.is_dir()))
+
+
+def scan_datasets(root: str | Path, linked: Iterable[Path] = ()) -> list[DatasetInfo]:
+    directories = dataset_directories(Path(root).expanduser().resolve(), linked)
+    return [dataset for path in directories if (dataset := read_dataset(path)).scenes]
 
 
 def evenly_spaced_scenes(

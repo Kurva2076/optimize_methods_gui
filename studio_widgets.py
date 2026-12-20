@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 
 from resources import image_path, studio_icon_path
 from studio_context import StudioContext
+from studio_data import dataset_directories
 from studio_theme import apply_studio_theme
 
 NAVIGATION = (
@@ -29,6 +30,7 @@ NAVIGATION = (
     ('runs', 'Запуски', 'runs.svg'),
     ('live', 'Live', 'live.svg'),
     ('testing', 'Тестирование', 'testing.svg'),
+    ('fusion', 'Объединение моделей', 'fusion.svg'),
     ('scenarios', 'Сценарии', 'scenarios.svg'),
     ('artifacts', 'Артефакты', 'artifacts.svg'),
     ('environment', 'Окружение', 'environment.svg'),
@@ -72,7 +74,7 @@ class StudioSidebar(QFrame):
         super().__init__(parent)
         self.context = context
         self.setObjectName('studioSidebar')
-        self.setFixedWidth(220)
+        self.setFixedWidth(228)
         self.buttons: dict[str, QPushButton] = {}
         self.icon_paths: dict[str, Path] = {}
         self.nav_titles = {key: title for key, title, _icon in NAVIGATION}
@@ -81,7 +83,7 @@ class StudioSidebar(QFrame):
         layout.setContentsMargins(14, 18, 14, 16)
         layout.setSpacing(6)
         layout.addLayout(self._build_brand())
-        layout.addSpacing(22)
+        layout.addSpacing(10)
 
         for key, title, icon_name in NAVIGATION:
             button = QPushButton(title)
@@ -109,6 +111,7 @@ class StudioSidebar(QFrame):
         if self.context is not None:
             self.context.project_changed.connect(lambda _root: self.update_context())
             self.context.recent_projects_changed.connect(self.update_context)
+            self.context.datasets_changed.connect(self.update_context)
             self.context.favorites_changed.connect(self.update_context)
             self.context.theme_changed.connect(self._theme_changed)
             self.context.processes.changed.connect(self.update_processes)
@@ -235,7 +238,7 @@ class StudioSidebar(QFrame):
         root = self.context.project_root
         self.project_path.setText(str(root) if root is not None else 'Проект не выбран')
         self.project_path.setToolTip(str(root) if root is not None else '')
-        datasets = _dataset_count(root)
+        datasets = _dataset_count(root, self.context.linked_datasets)
         runs = _run_count(root)
         self.buttons['datasets'].setText(f'Датасеты · {datasets}')
         self.buttons['runs'].setText(f'Запуски · {runs}')
@@ -467,14 +470,14 @@ def _gpu_percent() -> float | None:
         return None
 
 
-def _dataset_count(root: Path | None) -> int:
+def _dataset_count(root: Path | None, linked=()) -> int:
     if root is None or not root.is_dir():
         return 0
     try:
         return sum(
             1
-            for path in root.glob('exports*')
-            if path.is_dir() and next(path.glob('scene_*.npy'), None) is not None
+            for path in dataset_directories(root, linked)
+            if next(path.glob('*.npy'), None) is not None
         )
     except OSError:
         return 0

@@ -70,6 +70,12 @@ QPushButton#themeButton, QPushButton#processRowButton {
     color: #D8E2F0;
     border-color: #344762;
 }
+QPushButton#secondaryButton:disabled, QPushButton#segmentButton:disabled {
+    background: #162238;
+    color: #78889F;
+    border-color: #263752;
+}
+QPushButton#studioNavButton { border-color: transparent; }
 QPushButton#dangerButton {
     background: #111B2E;
     color: #FF7B84;
@@ -86,7 +92,7 @@ QPushButton#processRowButton:hover {
 QPushButton#studioNavButton[active="true"] {
     background: #18325F;
     color: #73A2FF;
-    border-left-color: #5B8EFF;
+    border-color: #315998;
 }
 QFrame#resourcePanel, QFrame#sidebarFooter, QFrame#processPanel,
 #projectPath, #infoNote, #runSummary {

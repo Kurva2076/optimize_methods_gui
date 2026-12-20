@@ -1,0 +1,21 @@
+{
+  "target": "building",
+  "features": "xyz_hag",
+  "target_ids": [
+    6
+  ],
+  "patch_points": 16384,
+  "seed": 42,
+  "threshold": 0.62,
+  "params": {
+    "lr": 0.00064,
+    "weight_decay": 4e-05,
+    "dropout": 0.499,
+    "batch_size": 4,
+    "n_sa_layers": 2,
+    "n_points_l0": 2742,
+    "radius_l0": 0.185,
+    "nsample": 52,
+    "use_MSG": false
+  }
+}

@@ -9,12 +9,14 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import json
 import math
 import re
 import shutil
 from datetime import datetime
-from pathlib import Path
+from html import escape
+from pathlib import Path, PureWindowsPath
 from typing import Any
 
 import numpy as np
@@ -51,8 +53,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from hpo_core.data import TARGET_TITLES
 from point_cloud_canvas import PointCloudCanvas
 from point_cloud_data import PointCloudData, load_point_cloud
+from resources import BASE_DIR
 from screens.studio import StudioPage, panel, title_label
 from studio_data import (
     ArtifactInfo,
@@ -61,7 +65,6 @@ from studio_data import (
     human_bytes,
     read_text_preview,
     scan_artifacts,
-    scan_datasets,
     scan_runs,
 )
 from studio_dialogs import LaunchDialog, TestModelDialog, write_json_exclusive
@@ -1192,11 +1195,13 @@ class AdvancedTestingPage(StudioPage):
         body = QHBoxLayout()
         body.setSpacing(12)
         controls, controls_layout = panel()
-        controls.setMinimumWidth(300)
+        controls.setMinimumWidth(238)
         controls.setMaximumWidth(380)
         controls_layout.addWidget(title_label('Запуск теста'))
         controls_layout.addWidget(QLabel('Модель'))
         self.model_combo = QComboBox()
+        self.model_combo.setMinimumWidth(140)
+        self.model_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         controls_layout.addWidget(self.model_combo)
         load = QPushButton('Загрузить .pt в models/')
         load.setObjectName('secondaryButton')
@@ -1204,6 +1209,7 @@ class AdvancedTestingPage(StudioPage):
         controls_layout.addWidget(load)
         controls_layout.addWidget(QLabel('Датасет'))
         self.dataset_combo = QComboBox()
+        self.dataset_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.dataset_combo.currentIndexChanged.connect(self.update_scene_limit)
         controls_layout.addWidget(self.dataset_combo)
         controls_layout.addWidget(QLabel('Число сцен'))
@@ -1217,18 +1223,21 @@ class AdvancedTestingPage(StudioPage):
         controls_layout.addSpacing(10)
         controls_layout.addWidget(title_label('Результаты'))
         self.result_list = QListWidget()
+        self.result_list.setTextElideMode(Qt.TextElideMode.ElideMiddle)
+        self.result_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.result_list.currentRowChanged.connect(self.select_result)
         controls_layout.addWidget(self.result_list, 1)
         body.addWidget(controls)
 
         details, details_layout = panel()
-        details.setMinimumWidth(350)
+        details.setMinimumWidth(314)
         details_layout.addWidget(title_label('Метрики'))
         self.overall_metrics = QLabel('Итоговые метрики появятся после тестирования.')
         self.overall_metrics.setObjectName('infoNote')
         self.overall_metrics.setWordWrap(True)
         details_layout.addWidget(self.overall_metrics)
         self.result_scene = QComboBox()
+        self.result_scene.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.result_scene.currentIndexChanged.connect(self.select_result_scene)
         details_layout.addWidget(self.result_scene)
         self.metrics = QLabel('Результатов пока нет.')
@@ -1250,14 +1259,17 @@ class AdvancedTestingPage(StudioPage):
         self.scene_table = QTableWidget()
         self.scene_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.scene_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        self.scene_table.cellClicked.connect(
-            lambda row, _column: self.result_scene.setCurrentIndex(row)
+        self.scene_table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.scene_table.horizontalHeader().setMinimumSectionSize(64)
+        self.scene_table.currentCellChanged.connect(
+            lambda row, *_: self.result_scene.setCurrentIndex(row) if row >= 0 else None
         )
         details_layout.addWidget(self.scene_table, 1)
         body.addWidget(details, 1)
 
         preview, preview_layout = panel()
-        preview.setMinimumWidth(430)
+        preview.setMinimumWidth(363)
+        preview.setProperty('compact', True)
         preview_layout.addWidget(title_label('3D-результат'))
         header = QHBoxLayout()
         header.addStretch(1)
@@ -1272,7 +1284,7 @@ class AdvancedTestingPage(StudioPage):
         self.mode_buttons['classes'].setChecked(True)
         preview_layout.addLayout(header)
         self.canvas = PointCloudCanvas()
-        self.canvas.setMinimumSize(380, 320)
+        self.canvas.setMinimumSize(310, 220)
         preview_layout.addWidget(self.canvas, 1)
         self.legend = QLabel('Выберите результат и сцену.')
         self.legend.setObjectName('legendText')
@@ -1288,6 +1300,10 @@ class AdvancedTestingPage(StudioPage):
         self.models = []
         self.datasets = []
         self.result_paths = []
+        previous_count = self.scene_count.value()
+        previous_model = self.model_combo.currentData()
+        previous_dataset = self.dataset_combo.currentData()
+        self._reset_result()
         self.model_combo.clear()
         self.dataset_combo.clear()
         self.result_list.clear()
@@ -1296,19 +1312,29 @@ class AdvancedTestingPage(StudioPage):
         self.models = [item for item in scan_artifacts(root) if item.category == 'Модели']
         for item in self.models:
             self.model_combo.addItem(f'{item.run_name} · {item.path.name}', str(item.path))
-        self.datasets = scan_datasets(root)
+        for name, title in TARGET_TITLES.items():
+            path = BASE_DIR / 'assets' / 'fusion' / name / 'best_model.pt'
+            if path.is_file():
+                self.model_combo.addItem(f'{title} · встроенная', str(path))
+        self.model_combo.setCurrentIndex(max(0, self.model_combo.findData(previous_model)))
+        self.datasets = self.context.datasets()
         for dataset in self.datasets:
             self.dataset_combo.addItem(f'{dataset.path.name} · {len(dataset.scenes)} сцен', str(dataset.path))
+        self.dataset_combo.setCurrentIndex(max(0, self.dataset_combo.findData(previous_dataset)))
         tests = root / 'tests'
         if tests.is_dir():
-            self.result_paths = sorted(tests.rglob('scenes__*.json'), reverse=True)
+            self.result_paths.extend(tests.rglob('scenes__*.json'))
+        self.result_paths.extend((root / 'runs').glob('*/pred/scenes__*.json'))
+        self.result_paths.sort(key=lambda path: path.stat().st_mtime_ns, reverse=True)
         for path in self.result_paths:
             item = QListWidgetItem(
-                f'{path.parent.name} · {path.stem.removeprefix("scenes__")}'
+                f'{path.parent.parent.name if path.parent.name == "pred" else path.parent.name} · '
+                f'{path.stem.removeprefix("scenes__")}'
             )
-            item.setToolTip(str(path.relative_to(tests)))
+            item.setToolTip(str(path.relative_to(root)))
             self.result_list.addItem(item)
         self.update_scene_limit()
+        self.scene_count.setValue(previous_count)
         if self.result_paths:
             self.result_list.setCurrentRow(0)
 
@@ -1345,24 +1371,52 @@ class AdvancedTestingPage(StudioPage):
         model_data = self.model_combo.currentData()
         index = self.dataset_combo.currentIndex()
         if root is None or python is None or not model_data or not 0 <= index < len(self.datasets):
-            QMessageBox.warning(self, 'Не готово к тесу', 'Выберите модель, датасет и проверьте окружение.')
+            QMessageBox.warning(self, 'Не готово к тесту', 'Выберите модель, датасет и проверьте окружение.')
             return
         dataset = self.datasets[index]
         count = min(self.scene_count.value(), len(dataset.scenes))
         indices = np.linspace(0, len(dataset.scenes) - 1, count, dtype=int)
         scenes = [dataset.scenes[int(i)].path for i in sorted(set(indices.tolist()))]
         checkpoint = Path(model_data)
-        tag = datetime.now().strftime('%Y%m%d-%H%M%S')
-        output = root / 'tests' / f'run-{checkpoint.stem}__{dataset.path.name}'
+        tag = datetime.now().strftime('%Y%m%d-%H%M%S-%f')
+        model_name = checkpoint.parent.name if checkpoint.stem == 'best_model' else checkpoint.stem
+        output = root / 'tests' / f'run-{model_name}__{dataset.path.name}'
+        manifest = output / f'input__{tag}.json'
+        try:
+            output.mkdir(parents=True, exist_ok=True)
+            manifest.write_text(json.dumps(list(map(str, scenes))), encoding='utf-8')
+        except OSError as error:
+            QMessageBox.warning(self, 'Не удалось сохранить список сцен', str(error))
+            return
         arguments = [
-            str(root / 'predict_scene.py'), '--checkpoint', str(checkpoint), '--scene',
-            *(str(scene) for scene in scenes), '--out-dir', str(output), '--tag', tag,
+            str(BASE_DIR / 'predict_scene.py'), '--checkpoint', str(checkpoint),
+            '--scene-list', str(manifest), '--out-dir', str(output), '--tag', tag,
         ]
         process = self.context.processes.create(f'test:{checkpoint.stem}', str(python), arguments, root)
         process.finished.connect(lambda _code: self.refresh())
         process.start()
 
+    def _reset_cloud(self) -> None:
+        self._cloud = None
+        self._prediction = None
+        self._preview_error = ''
+        self.canvas.clear_cloud()
+        self.legend.setText('Выберите результат и сцену.')
+        for button in self.mode_buttons.values():
+            button.setEnabled(False)
+
+    def _reset_result(self) -> None:
+        self._reset_cloud()
+        self.current_result = {}
+        self.current_result_path = None
+        self.result_scene.clear()
+        self.scene_table.setRowCount(0)
+        self.confusion.clearContents()
+        self.metrics.setText('Результатов пока нет.')
+        self.overall_metrics.setText('Итоговые метрики появятся после тестирования.')
+
     def select_result(self, row: int) -> None:
+        self._reset_result()
         if not 0 <= row < len(self.result_paths):
             return
         path = self.result_paths[row]
@@ -1379,6 +1433,7 @@ class AdvancedTestingPage(StudioPage):
             if isinstance(result_data.get('scenes'), list)
             else []
         )
+        scenes = [scene for scene in scenes if isinstance(scene, dict)]
         self.result_scene.blockSignals(True)
         self.result_scene.clear()
         for scene in scenes:
@@ -1413,7 +1468,7 @@ class AdvancedTestingPage(StudioPage):
                     item.setBackground(QBrush(QColor(color)))
                 self.scene_table.setItem(row_index, column, item)
         self.scene_table.horizontalHeader().setSectionResizeMode(
-            0, QHeaderView.ResizeMode.Stretch
+            0, QHeaderView.ResizeMode.ResizeToContents
         )
         for column in range(1, len(columns)):
             self.scene_table.horizontalHeader().setSectionResizeMode(
@@ -1458,6 +1513,9 @@ class AdvancedTestingPage(StudioPage):
         scene = self.result_scene.itemData(index)
         if not isinstance(scene, dict):
             return
+        if self.scene_table.currentRow() != index:
+            self.scene_table.selectRow(index)
+        self.confusion.clearContents()
         confusion = scene.get('confusion')
         if isinstance(confusion, list) and len(confusion) == 2:
             for row in range(2):
@@ -1488,33 +1546,58 @@ class AdvancedTestingPage(StudioPage):
         )
         self._load_result_cloud(scene)
 
+    def _resolve_scene(self, scene: dict[str, Any]) -> Path:
+        original = str(scene.get('path') or '')
+        path = Path(original)
+        if not path.is_absolute() and self.context.project_root:
+            path = self.context.project_root / path
+        if original and path.is_file():
+            return path
+        name = PureWindowsPath(str(scene.get('scene') or original)).name
+        candidates = [s.path for d in self.datasets for s in d.scenes if s.path.name == name]
+        if len(candidates) > 1:
+            raise ValueError(f'Несколько сцен {name}. Оставьте нужную папку или повторите тест.')
+        if not candidates:
+            raise ValueError(f'Не найдена сцена {name}. Подключите её папку в «Датасетах».')
+        return candidates[0]
+
     def _load_result_cloud(self, scene: dict[str, Any]) -> None:
+        self._reset_cloud()
         if self.current_result_path is None:
             return
-        scene_path = Path(str(scene.get('path', '')))
-        if not scene_path.is_absolute() and self.context.project_root is not None:
-            scene_path = self.context.project_root / scene_path
-        tag = self.current_result_path.stem.removeprefix('scenes__')
-        prediction = self.current_result_path.parent / f'{scene_path.stem}__{tag}.npy'
-        if not scene_path.is_file() or not prediction.is_file():
-            self.legend.setText('Нет сцены или .npy-предсказания для 3D-просмотра.')
-            return
         try:
+            scene_path = self._resolve_scene(scene)
+            if scene.get('sha256'):
+                with scene_path.open('rb') as stream:
+                    if hashlib.file_digest(stream, 'sha256').hexdigest() != scene['sha256']:
+                        raise ValueError('Содержимое сцены изменилось. Повторите тест.')
             cloud = load_point_cloud(scene_path, max_points=250_000)
-            raw = np.load(prediction, mmap_mode='r', allow_pickle=False)
-            if raw.ndim != 1 or len(raw) != cloud.source_count:
-                raise ValueError('длина предсказания не совпадает со сценой')
-            if cloud.rendered_count < cloud.source_count:
-                indices = np.linspace(0, cloud.source_count - 1, cloud.rendered_count, dtype=np.int64)
-                selected = np.asarray(raw[indices], dtype=np.uint8)
-            else:
-                selected = np.asarray(raw, dtype=np.uint8)
-        except (OSError, TypeError, ValueError) as error:
-            self.legend.setText(f'Не удалось открыть 3D-результат: {error}')
+            if scene.get('points') is not None and int(scene['points']) != cloud.source_count:
+                raise ValueError('Число точек отличается от отчёта. Повторите тест.')
+        except (OSError, EOFError, TypeError, ValueError) as error:
+            self.legend.setText(escape(str(error)))
             return
         self._cloud = cloud
-        self._prediction = selected
-        self.set_visual_mode(next((key for key, button in self.mode_buttons.items() if button.isChecked()), 'classes'))
+        self.mode_buttons['classes'].setEnabled(True)
+        tag = self.current_result_path.stem.removeprefix('scenes__')
+        prediction = self.current_result_path.parent / f'{scene_path.stem}__{tag}.npy'
+        try:
+            if not prediction.is_file():
+                raise ValueError(f'Нет прогноза {prediction.name}. Повторите тест.')
+            raw = np.load(prediction, mmap_mode='r', allow_pickle=False)
+            if raw.ndim != 1 or len(raw) != cloud.source_count or cloud.invalid_count:
+                raise ValueError('Точки прогноза и сцены не совпадают. Повторите тест.')
+            if not np.isin(raw, [0, 1, 255]).all():
+                raise ValueError('Ожидается бинарный прогноз с кодами 0, 1 и 255.')
+            indices = np.linspace(0, len(raw) - 1, cloud.rendered_count, dtype=np.int64)
+            self._prediction = np.asarray(raw[indices], dtype=np.uint8)
+            self.mode_buttons['prediction'].setEnabled(True)
+            self.mode_buttons['errors'].setEnabled(self._target in TARGET_CLASS_IDS)
+        except (OSError, EOFError, TypeError, ValueError, AttributeError) as error:
+            self._preview_error = escape(str(error))
+        mode = next((key for key, button in self.mode_buttons.items()
+                     if button.isChecked() and button.isEnabled()), 'classes')
+        self.set_visual_mode(mode)
 
     def set_visual_mode(self, mode: str) -> None:
         for key, button in self.mode_buttons.items():
@@ -1572,7 +1655,7 @@ class AdvancedTestingPage(StudioPage):
             color = palette.get(normalized)
             if color is not None:
                 self.canvas.set_class_color(normalized, QColor(color))
-        self.legend.setText(legend)
+        self.legend.setText(legend + (f"<br>{self._preview_error}" if self._preview_error else ""))
 
 
 class AdvancedArtifactsPage(StudioPage):

@@ -507,6 +507,15 @@ class PointCloudCanvas(QOpenGLWidget):
         self._animation_timer.timeout.connect(self._animate_frame)
         self._animation_timer.start()
 
+    def clear_cloud(self) -> None:
+        self.cloud = None
+        self.visible_classes.clear()
+        self._point_count = 0
+        self._points_dirty = True
+        self._grid_dirty = True
+        self.clear_tools()
+        self.update()
+
     def set_cloud(self, cloud: PointCloudData) -> None:
         self.cloud = cloud
         self.visible_classes = {int(value) for value in cloud.unique_classes}

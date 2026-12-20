@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from resources import BASE_DIR
 from studio_context import StudioContext
 
 TARGETS = ('ground', 'vegetation', 'noise', 'building', 'water')
@@ -808,7 +809,7 @@ class TestModelDialog(QDialog):
             return []
         return [
             str(python),
-            str(root / 'predict_scene.py'),
+            str(BASE_DIR / 'predict_scene.py'),
             '--checkpoint',
             self.checkpoint.text(),
             '--scene',

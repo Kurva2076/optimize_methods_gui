@@ -25,12 +25,12 @@ QPushButton#studioNavButton {
     background: transparent;
     color: #253047;
     border: none;
-    border-left: 3px solid transparent;
-    border-radius: 10px;
-    min-height: 42px;
-    padding: 0 12px;
+    border: 1px solid transparent;
+    border-radius: 9px;
+    min-height: 35px;
+    padding: 0 7px;
     text-align: left;
-    font-size: 14px;
+    font-size: 13px;
     font-weight: 500;
 }
 
@@ -41,7 +41,7 @@ QPushButton#studioNavButton:hover {
 QPushButton#studioNavButton[active="true"] {
     background: #E7EFFF;
     color: #245FE5;
-    border-left-color: #356DF3;
+    border-color: #CEDFFF;
     font-weight: 700;
 }
 
@@ -512,3 +512,27 @@ QScrollArea#launchFormScroll QScrollBar::sub-page:vertical {
     border: none;
 }
 
+
+QFrame#studioCard[compact="true"] QPushButton#secondaryButton,
+QFrame#studioCard[compact="true"] QPushButton#segmentButton,
+QFrame#studioCard[compact="true"] QPushButton#primaryButton {
+    padding: 6px 9px;
+    font-size: 13px;
+}
+QFrame#studioCard[compact="true"] QDoubleSpinBox {
+    padding: 4px 6px;
+    min-height: 23px;
+}
+QFrame#studioCard QComboBox QAbstractItemView {
+    outline: none;
+    selection-background-color: #356DF3;
+    selection-color: white;
+}
+QFrame#studioCard QComboBox QAbstractItemView::item {
+    min-height: 26px;
+    padding: 3px 7px;
+}
+QFrame#studioCard QComboBox QAbstractItemView::item:selected {
+    background: #356DF3;
+    color: white;
+}

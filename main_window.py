@@ -1,3 +1,4 @@
+from PySide6.QtCore import QThread
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
     QApplication,
@@ -10,6 +11,7 @@ from PySide6.QtWidgets import (
 )
 
 from screens import SCREENS, BaseScreen
+from screens.fusion import FusionPage
 from screens.preprocessing import PreprocessingScreen
 from screens.studio import STUDIO_PAGE_CLASSES, ProjectsPage, StudioPage
 from screens.studio_advanced import ADVANCED_STUDIO_PAGES
@@ -45,7 +47,7 @@ class MainWindow(QMainWindow):
         # Старые этапы 2–5 больше не входят в пользовательский маршрут. Их
         # функциональность представлена разделами ML Studio слева.
         self.screens: list[BaseScreen] = [self.preprocessing_screen]
-        page_classes = {**STUDIO_PAGE_CLASSES, **ADVANCED_STUDIO_PAGES}
+        page_classes = {**STUDIO_PAGE_CLASSES, **ADVANCED_STUDIO_PAGES, 'fusion': FusionPage}
         self.studio_pages: dict[str, StudioPage] = {
             key: page_class(self.studio_context)
             for key, page_class in page_classes.items()
@@ -145,4 +147,10 @@ class MainWindow(QMainWindow):
                 event.ignore()
                 return
             self.studio_context.processes.stop_all()
+        # Дождаться фоновых чтений до уничтожения дочерних виджетов Qt.
+        for thread in self.findChildren(QThread):
+            if thread.isRunning():
+                thread.requestInterruption()
+                thread.quit()
+                thread.wait()
         event.accept()

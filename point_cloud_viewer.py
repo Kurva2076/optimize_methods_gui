@@ -1258,8 +1258,9 @@ class PointCloudViewerDialog(QDialog):
         worker.loaded.connect(thread.quit)
         worker.failed.connect(thread.quit)
         worker.cancelled.connect(thread.quit)
-        thread.finished.connect(worker.deleteLater)
-        thread.finished.connect(thread.deleteLater)
+        worker.loaded.connect(worker.deleteLater)
+        worker.failed.connect(worker.deleteLater)
+        worker.cancelled.connect(worker.deleteLater)
         thread.finished.connect(self._load_thread_finished)
         self._thread = thread
         self._worker = worker
@@ -1715,6 +1716,10 @@ class PointCloudViewerDialog(QDialog):
 
     @Slot()
     def _load_thread_finished(self) -> None:
+        # Дождаться удаления Python-объектов рабочего потока до уничтожения QThread.
+        if self._thread is not None:
+            self._thread.wait()
+            self._thread.deleteLater()
         self._thread = None
         self._worker = None
         self.open_button.setEnabled(True)

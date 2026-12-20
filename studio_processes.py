@@ -457,6 +457,8 @@ class ManagedProcess(QObject):
                 self.status = f'Ошибка запуска: {self.process.errorString()}'
                 self.status_key = 'error'
             self.changed.emit()
+            if _error == QProcess.ProcessError.FailedToStart:
+                self.finished.emit(-1)
 
     def _terminate_tree(self) -> None:
         pid = self._tree_pid or int(self.process.processId())

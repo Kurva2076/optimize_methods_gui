@@ -35,9 +35,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from hpo_core.data import TARGET_TITLES
 from point_cloud_canvas import PointCloudCanvas
 from point_cloud_data import PointCloudData, class_style_for
 from point_cloud_viewer import PointCloudLoadWorker, PointCloudViewerDialog
+from resources import BASE_DIR
 from studio_context import StudioContext
 from studio_data import (
     ArtifactInfo,
@@ -46,13 +48,18 @@ from studio_data import (
     create_mini_dataset,
     human_bytes,
     human_count,
+    read_dataset,
     read_text_preview,
     scan_artifacts,
     scan_datasets,
     scan_runs,
 )
 from studio_dialogs import LaunchDialog, TestModelDialog
-from studio_environment import EnvironmentInstaller, EnvironmentStatus, inspect_environment
+from studio_environment import (
+    EnvironmentInstaller,
+    EnvironmentStatus,
+    inspect_environment,
+)
 from studio_processes import ManagedProcess
 from studio_widgets import ProjectRequired, open_in_file_manager
 
@@ -181,7 +188,7 @@ class ProjectsPage(StudioPage):
         choose.clicked.connect(self.choose_project)
         self.add_header(
             'Проекты',
-            'Корень проекта содержит hpo_pointnet.py, датасеты exports* и каталог runs/.',
+            'Для открытия папки со сценами используйте «Датасеты» → «Добавить папку».',
             [choose],
         )
         card, layout = panel()
@@ -236,7 +243,7 @@ class ProjectsPage(StudioPage):
             QMessageBox.warning(
                 self,
                 'Это не проект ML Studio',
-                'В выбранной папке нет hpo_pointnet.py.',
+                'В папке нет hpo_pointnet.py. Для файлов .npy выберите «Датасеты» → «Добавить папку».',
             )
             return
         self.project_opened.emit(self.context.project_root)
@@ -300,6 +307,7 @@ class DatasetsPage(StudioPage):
         self.datasets: list[DatasetInfo] = []
         self.selected_dataset: DatasetInfo | None = None
         self.selected_scene: Path | None = None
+        self._pending_preview: Path | None = None
         self._preview_thread: QThread | None = None
         self._preview_worker: PointCloudLoadWorker | None = None
         self._viewer_windows: set[PointCloudViewerDialog] = set()
@@ -325,13 +333,22 @@ class DatasetsPage(StudioPage):
         content = QHBoxLayout()
         content.setSpacing(12)
         datasets_card, datasets_layout = panel()
-        datasets_card.setMinimumWidth(220)
+        datasets_card.setMinimumWidth(180)
         datasets_card.setMaximumWidth(285)
         datasets_layout.addWidget(title_label('Наборы данных'))
         self.dataset_list = QListWidget()
         self.dataset_list.setObjectName('datasetList')
         self.dataset_list.currentRowChanged.connect(self.select_dataset)
+        self.dataset_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         datasets_layout.addWidget(self.dataset_list, 1)
+        self.add_folder = QPushButton('Добавить папку')
+        self.add_folder.setObjectName('primaryButton')
+        self.add_folder.clicked.connect(self.choose_dataset)
+        datasets_layout.addWidget(self.add_folder)
+        self.unlink = QPushButton('Убрать из списка')
+        self.unlink.setObjectName('secondaryButton')
+        self.unlink.clicked.connect(self.unlink_dataset)
+        datasets_layout.addWidget(self.unlink)
         refresh = QPushButton('Перечитать')
         refresh.setObjectName('secondaryButton')
         refresh.clicked.connect(self.refresh)
@@ -339,10 +356,12 @@ class DatasetsPage(StudioPage):
         content.addWidget(datasets_card)
 
         scenes_card, scenes_layout = panel()
-        scenes_card.setMinimumWidth(390)
+        scenes_card.setMinimumWidth(330)
         self.dataset_title = title_label('Датасет не выбран')
         self.dataset_path = QLabel('')
         self.dataset_path.setObjectName('mutedText')
+        self.dataset_path.setWordWrap(True)
+        self.dataset_path.setMinimumWidth(1)
         self.dataset_path.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         scenes_layout.addWidget(self.dataset_title)
         scenes_layout.addWidget(self.dataset_path)
@@ -367,12 +386,14 @@ class DatasetsPage(StudioPage):
         self.scene_table.verticalHeader().setVisible(False)
         self.scene_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.scene_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.scene_table.itemSelectionChanged.connect(self.scene_selected)
+        self.scene_table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.scene_table.currentCellChanged.connect(self.scene_selected)
         scenes_layout.addWidget(self.scene_table, 1)
         content.addWidget(scenes_card, 1)
 
         preview_card, preview_layout = panel()
-        preview_card.setMinimumWidth(430)
+        preview_card.setMinimumWidth(380)
+        preview_card.setProperty('compact', True)
         preview_header = QHBoxLayout()
         preview_header.addWidget(title_label('3D-просмотр'))
         preview_header.addStretch(1)
@@ -386,7 +407,8 @@ class DatasetsPage(StudioPage):
         self.height_button.clicked.connect(lambda: self.set_color_mode('height'))
         preview_header.addWidget(self.class_button)
         preview_header.addWidget(self.height_button)
-        reset_view = QPushButton('Исходный вид')
+        reset_view = QPushButton('Сброс')
+        reset_view.setToolTip('Сбросить камеру')
         reset_view.setObjectName('secondaryButton')
         preview_header.addWidget(reset_view)
         preview_layout.addLayout(preview_header)
@@ -394,7 +416,7 @@ class DatasetsPage(StudioPage):
         self.preview_status.setObjectName('mutedText')
         preview_layout.addWidget(self.preview_status)
         self.canvas = PointCloudCanvas()
-        self.canvas.setMinimumSize(360, 300)
+        self.canvas.setMinimumSize(310, 250)
         self.canvas.set_point_size(2.0)
         preview_layout.addWidget(self.canvas, 1)
         self.legend = QLabel('')
@@ -404,6 +426,8 @@ class DatasetsPage(StudioPage):
         model_row = QHBoxLayout()
         model_row.addWidget(QLabel('Быстрая проверка моделью'))
         self.preview_model = QComboBox()
+        self.preview_model.setMinimumWidth(90)
+        self.preview_model.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.preview_model.setToolTip('Лучшие checkpoint-файлы из готовых прогонов')
         model_row.addWidget(self.preview_model, 1)
         preview_layout.addLayout(model_row)
@@ -420,7 +444,9 @@ class DatasetsPage(StudioPage):
         content.addWidget(preview_card, 1)
         self.root.addLayout(content, 1)
         reset_view.clicked.connect(self.canvas.reset_camera)
-        self.refresh()
+        self.dataset_title.setMinimumWidth(1)
+        self.preview_status.setMinimumWidth(1)
+        self.preview_status.setWordWrap(True)
 
     @staticmethod
     def _add_stat(layout: QHBoxLayout, title: str) -> QLabel:
@@ -434,15 +460,35 @@ class DatasetsPage(StudioPage):
         layout.addLayout(box, 1)
         return value
 
+    def choose_dataset(self) -> None:
+        selected = QFileDialog.getExistingDirectory(self, 'Папка со сценами .npy')
+        if not selected:
+            return
+        dataset = read_dataset(Path(selected))
+        if not dataset.scenes:
+            reason = '\n'.join(dataset.rejected[:4]) or 'В папке нет файлов .npy.'
+            QMessageBox.warning(self, 'Нет подходящих сцен', reason)
+            return
+        self.context.link_dataset(dataset.path)
+        self.search.clear()
+        self.refresh()
+        self.dataset_list.setCurrentRow(0)
+
+    def unlink_dataset(self) -> None:
+        if self.selected_dataset:
+            self.context.link_dataset(self.selected_dataset.path, remove=True)
+            self.refresh()
+
     def refresh(self) -> None:
         current_row = self.dataset_list.currentRow()
         self.dataset_list.clear()
-        self.datasets = (
-            scan_datasets(self.context.project_root)
-            if self.context.project_root is not None
-            else []
-        )
+        self.datasets = self.context.datasets()
+        self.unlink.hide()
         self.preview_model.clear()
+        for key, name in TARGET_TITLES.items():
+            path = BASE_DIR / 'assets' / 'fusion' / key / 'best_model.pt'
+            if path.is_file():
+                self.preview_model.addItem(name, str(path))
         if self.context.project_root is not None:
             for artifact in scan_artifacts(self.context.project_root):
                 if artifact.category == 'Модели':
@@ -463,11 +509,10 @@ class DatasetsPage(StudioPage):
             self.selected_dataset = None
             self.scene_table.setRowCount(0)
             self.dataset_title.setText('Датасеты не найдены')
-            self.dataset_path.setText(
-                'Ожидаются каталоги exports* со сценами scene_*.npy.'
-                if self.context.project_root is not None
-                else 'Сначала откройте проект.'
-            )
+            self.dataset_path.setText('Нажмите «Добавить папку» и выберите папку со сценами .npy.')
+            self.clear_preview()
+            for label in (self.stat_scenes, self.stat_points, self.stat_size, self.stat_columns):
+                label.setText('—')
 
     def select_dataset(self, row: int) -> None:
         if not 0 <= row < len(self.datasets):
@@ -475,19 +520,23 @@ class DatasetsPage(StudioPage):
         self.selected_dataset = self.datasets[row]
         dataset = self.selected_dataset
         self.dataset_title.setText(dataset.path.name)
-        self.dataset_path.setText(str(dataset.path))
+        auto = dataset.path.parent == self.context.project_root and dataset.path.name.startswith('exports')
+        self.unlink.setVisible(not auto)
+        warning = f' · Пропущено файлов: {len(dataset.rejected)}' if dataset.rejected else ''
+        self.dataset_path.setText(str(dataset.path) + warning)
+        self.dataset_path.setToolTip('\n'.join(dataset.rejected[:8]))
         self.stat_scenes.setText(str(len(dataset.scenes)))
         self.stat_points.setText(human_count(dataset.points))
         self.stat_size.setText(human_bytes(dataset.bytes_on_disk))
         columns = sorted({scene.columns for scene in dataset.scenes})
         self.stat_columns.setText(', '.join(map(str, columns)))
         self.populate_scenes(dataset.scenes)
-        if dataset.scenes:
-            self.scene_table.selectRow(0)
+
 
     def populate_scenes(self, scenes) -> None:
         query = self.search.text().strip().casefold()
         visible = [scene for scene in scenes if query in scene.path.name.casefold()]
+        self.scene_table.setRowCount(0)
         self.scene_table.setRowCount(len(visible))
         for row, scene in enumerate(visible):
             name = QTableWidgetItem(scene.path.name)
@@ -495,6 +544,20 @@ class DatasetsPage(StudioPage):
             self.scene_table.setItem(row, 0, name)
             self.scene_table.setItem(row, 1, QTableWidgetItem(f'{scene.points:,}'.replace(',', ' ')))
             self.scene_table.setItem(row, 2, QTableWidgetItem(human_bytes(scene.bytes_on_disk)))
+
+        if visible:
+            self.scene_table.setCurrentCell(0, 0)
+        else:
+            self.clear_preview()
+
+    def clear_preview(self) -> None:
+        self.selected_scene = None
+        self._pending_preview = None
+        if self._preview_thread:
+            self._preview_thread.requestInterruption()
+        self.canvas.clear_cloud()
+        self.preview_status.setText('Выберите сцену')
+        self.legend.clear()
 
     def filter_scenes(self) -> None:
         if self.selected_dataset is not None:
@@ -510,10 +573,13 @@ class DatasetsPage(StudioPage):
         self.load_preview(self.selected_scene)
 
     def load_preview(self, path: Path) -> None:
+        self.canvas.clear_cloud()
+        self.legend.clear()
+        self.preview_status.setText(f'Загрузка {path.name}…')
         if self._preview_thread is not None:
+            self._pending_preview = path
             self._preview_thread.requestInterruption()
             return
-        self.preview_status.setText(f'Загрузка {path.name}…')
         thread = QThread(self)
         worker = PointCloudLoadWorker(path, max_points=180_000)
         worker.moveToThread(thread)
@@ -523,8 +589,9 @@ class DatasetsPage(StudioPage):
         worker.cancelled.connect(thread.quit)
         worker.loaded.connect(thread.quit)
         worker.failed.connect(thread.quit)
-        thread.finished.connect(worker.deleteLater)
-        thread.finished.connect(thread.deleteLater)
+        worker.loaded.connect(worker.deleteLater)
+        worker.failed.connect(worker.deleteLater)
+        worker.cancelled.connect(worker.deleteLater)
         thread.finished.connect(self.preview_finished)
         self._preview_thread = thread
         self._preview_worker = worker
@@ -532,6 +599,8 @@ class DatasetsPage(StudioPage):
 
     @Slot(object)
     def preview_loaded(self, cloud: PointCloudData) -> None:
+        if self.selected_scene != cloud.path or self._pending_preview:
+            return
         self.canvas.set_cloud(cloud)
         self.preview_status.setText(
             f'{cloud.path.name} · {human_count(cloud.source_count)} точек'
@@ -545,12 +614,21 @@ class DatasetsPage(StudioPage):
 
     @Slot(str)
     def preview_failed(self, error: str) -> None:
+        if self._pending_preview or not self.selected_scene:
+            return
         self.preview_status.setText(f'Не удалось построить превью: {error}')
 
     @Slot()
     def preview_finished(self) -> None:
+        # Дождаться удаления Python-объектов рабочего потока до уничтожения QThread.
+        if self._preview_thread is not None:
+            self._preview_thread.wait()
+            self._preview_thread.deleteLater()
         self._preview_thread = None
         self._preview_worker = None
+        if self._pending_preview:
+            path, self._pending_preview = self._pending_preview, None
+            self.load_preview(path)
 
     def set_color_mode(self, mode: str) -> None:
         self.class_button.setChecked(mode == 'classification')
@@ -598,8 +676,8 @@ class DatasetsPage(StudioPage):
         worker.failed.connect(self._mini_failed)
         worker.completed.connect(thread.quit)
         worker.failed.connect(thread.quit)
-        thread.finished.connect(worker.deleteLater)
-        thread.finished.connect(thread.deleteLater)
+        worker.completed.connect(worker.deleteLater)
+        worker.failed.connect(worker.deleteLater)
         thread.finished.connect(self._mini_finished)
         progress.canceled.connect(thread.requestInterruption)
         self._mini_progress = progress
@@ -620,6 +698,7 @@ class DatasetsPage(StudioPage):
     def _mini_completed(self, target: Path) -> None:
         if self._mini_progress is not None:
             self._mini_progress.setValue(self._mini_progress.maximum())
+        self.context.link_dataset(target)
         self.refresh()
         for index, dataset in enumerate(self.datasets):
             if dataset.path == target:
@@ -636,6 +715,10 @@ class DatasetsPage(StudioPage):
 
     @Slot()
     def _mini_finished(self) -> None:
+        # Дождаться удаления Python-объектов рабочего потока до уничтожения QThread.
+        if self._mini_thread is not None:
+            self._mini_thread.wait()
+            self._mini_thread.deleteLater()
         self.mini_button.setEnabled(True)
         self._mini_progress = None
         self._mini_thread = None
@@ -644,6 +727,10 @@ class DatasetsPage(StudioPage):
     def open_launch(self) -> None:
         if self.context.project_root is None:
             self.project_selection_requested.emit()
+            return
+        if self.selected_dataset and self.selected_dataset.rejected:
+            QMessageBox.warning(self, 'Проверьте датасет', 'Уберите некорректные файлы перед обучением.\n' +
+                                '\n'.join(self.selected_dataset.rejected[:5]))
             return
         dialog = LaunchDialog(
             self.context,
@@ -1795,10 +1882,7 @@ class EnvironmentPage(StudioPage):
         worker.finished.connect(self._environment_checked)
         worker.finished.connect(thread.quit)
         worker.finished.connect(worker.deleteLater)
-        thread.finished.connect(
-            lambda current=thread: self._environment_thread_finished(current)
-        )
-        thread.finished.connect(thread.deleteLater)
+        thread.finished.connect(self._environment_thread_finished)
         self._check_thread = thread
         self._check_worker = worker
         self._check_root = root
@@ -1834,7 +1918,11 @@ class EnvironmentPage(StudioPage):
             f'Статус: {status.error or "окружение готово"}\n'
         )
 
-    def _environment_thread_finished(self, thread: QThread) -> None:
+    @Slot()
+    def _environment_thread_finished(self) -> None:
+        thread = self.sender()
+        thread.wait()
+        thread.deleteLater()
         if self._check_thread is thread:
             self._check_thread = None
             self._check_worker = None

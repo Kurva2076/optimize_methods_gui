@@ -1,0 +1,22 @@
+{
+  "target": "vegetation",
+  "features": "xyz_hag",
+  "target_ids": [
+    3,
+    4,
+    5
+  ],
+  "patch_points": 16384,
+  "seed": 42,
+  "params": {
+    "lr": 0.00124,
+    "weight_decay": 3.6e-06,
+    "dropout": 0.485,
+    "batch_size": 3,
+    "n_sa_layers": 3,
+    "n_points_l0": 3856,
+    "radius_l0": 0.09,
+    "nsample": 25,
+    "use_MSG": true
+  }
+}

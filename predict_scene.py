@@ -11,6 +11,7 @@ python predict_scene.py --checkpoint runs/ground_xyz/trial_0003/best.pt --scene 
 python predict_scene.py --checkpoint … --scene exports/scene_00*.npy --out-dir runs/ground_xyz/pred --tag trial3  (метрики по сценам)
 """
 import argparse
+import hashlib
 import json
 import math
 import time
@@ -86,12 +87,15 @@ def scene_metrics(pred, arr, target):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--checkpoint", type=Path, required=True, help="best.pt trial-а")
+    ap.add_argument("--scene-list", type=Path, help="JSON со списком путей для длинных команд Windows")
     ap.add_argument("--scene", type=Path, nargs="+")
     ap.add_argument("--out", type=Path, help="одна сцена: файл предсказания .npy")
     ap.add_argument("--out-dir", type=Path, help="много сцен: <out-dir>/<сцена>__<tag>.npy и scenes__<tag>.json с метриками")
     ap.add_argument("--tag", default="pred", help="суффикс файлов в --out-dir, например trial12")
     ap.add_argument("--print-target", action="store_true", help="только напечатать целевой класс модели и выйти")
     args = ap.parse_args()
+    if args.scene_list:
+        args.scene = [Path(p) for p in json.loads(args.scene_list.read_text(encoding="utf-8"))]
     if not args.print_target:
         if not args.scene:
             ap.error("нужен --scene")
@@ -122,19 +126,17 @@ def main():
         arr = np.load(scene, mmap_mode="r", allow_pickle=False)
         out = args.out or args.out_dir / f"{scene.stem}__{args.tag}.npy"
         print(f"=== сцена {k}/{len(args.scene)}: {scene.name}", flush=True)
-        # Повторный запуск не пересчитывает готовые сцены.
-        # Кэш годен, только если он новее чекпоинта: иначе маска получена другой моделью/порогом.
-        if args.out_dir is not None and out.exists() and out.stat().st_mtime >= args.checkpoint.stat().st_mtime:
-            pred = np.load(out)
-        else:
-            pred = predict(model, arr, features, n_points, seed, device, torch, threshold)
-            out.parent.mkdir(parents=True, exist_ok=True)
-            np.save(out, pred)
+        # У разных моделей и наборов данных могут совпадать имена сцен и теги.
+        pred = predict(model, arr, features, n_points, seed, device, torch, threshold)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        np.save(out, pred)
         m = scene_metrics(pred, arr, info["target"])
         print(f"=== F1={m['f1']:.4f} precision={m['precision']:.4f} recall={m['recall']:.4f} "
               f"baseline={m['baseline_f1']:.4f} не покрыто={m['not_covered']} → {out}", flush=True)
         if args.out_dir is not None:
-            rows.append(dict(scene=scene.name, path=str(scene), **m))
+            with scene.open("rb") as stream:
+                digest = hashlib.file_digest(stream, "sha256").hexdigest()
+            rows.append(dict(scene=scene.name, path=str(scene.resolve()), sha256=digest, **m))
             # После каждой сцены: прерванная оценка уже видна в ML Studio.
             (args.out_dir / f"scenes__{args.tag}.json").write_text(
                 json.dumps(dict(model=dict(target=info["target"], features=features, checkpoint=str(args.checkpoint), threshold=threshold),
