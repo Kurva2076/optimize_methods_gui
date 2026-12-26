@@ -44,6 +44,7 @@ def parse_application_arguments(
         action='store_true',
         help='создать все экраны, проверить ресурсы и завершиться',
     )
+    parser.add_argument('--smoke-ml-dir', type=existing_directory, help=argparse.SUPPRESS)
     return parser.parse_known_args(arguments)
 
 
@@ -82,11 +83,14 @@ def main() -> None:
     if arguments.smoke_test:
         from PySide6.QtCore import QThreadPool
         from fuse_scene import find_runs
-        from resources import BASE_DIR
+        from resources import BASE_DIR, ML_DIR
         find_runs(BASE_DIR / 'assets' / 'fusion')
         for script in ('fuse_scene.py', 'fusion_inference.py', 'compare_scene.py', 'predict_scene.py'):
-            if not (BASE_DIR / script).is_file():
+            if not (ML_DIR / script).is_file():
                 raise FileNotFoundError(script)
+        if arguments.smoke_ml_dir:
+            from ml_smoke import check_prediction
+            check_prediction(arguments.smoke_ml_dir)
         app.processEvents()
         window.close()
         QThreadPool.globalInstance().waitForDone()

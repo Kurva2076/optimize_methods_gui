@@ -10,7 +10,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QProcessEnvironment, QTimer, Signal
+from PySide6.QtCore import QTimer, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -30,7 +30,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from resources import BASE_DIR
+from resources import ML_DIR
 from studio_context import StudioContext
 from studio_data import RunInfo
 from studio_hyperparams import (
@@ -793,14 +793,12 @@ class LaunchDialog(QDialog):
         return None
 
     def _configure_environment(self, process) -> None:
-        environment = QProcessEnvironment.systemEnvironment()
+        environment = process.process.processEnvironment()
         device = self.device.currentData()
         if device == 'cpu':
             environment.insert('CUDA_VISIBLE_DEVICES', '')
         elif device == 'cuda':
             environment.insert('CUDA_VISIBLE_DEVICES', '0')
-        environment.insert('PYTHONUNBUFFERED', '1')
-        environment.insert('PYTHONIOENCODING', 'utf-8')
         process.process.setProcessEnvironment(environment)
 
     def _write_launch_metadata(self, command: list[str]) -> None:
@@ -951,7 +949,7 @@ class TestModelDialog(QDialog):
 
         return [
             str(python),
-            str(BASE_DIR / 'predict_scene.py'),
+            str(ML_DIR / 'predict_scene.py'),
             '--checkpoint',
             project_path(self.checkpoint),
             '--scene',

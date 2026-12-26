@@ -7,12 +7,52 @@ import re
 import shutil
 import signal
 import subprocess
+import sys
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import TextIO
 
 from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, QTimer, Signal
+
+
+def _process_environment() -> QProcessEnvironment:
+    environment = QProcessEnvironment.systemEnvironment()
+    bundle = getattr(sys, '_MEIPASS', None)
+    if bundle:
+        # Хуки GUI могут добавить каталог EXE и Qt в поиск библиотек дочернего Python.
+        for key in ('PYTHONHOME', 'PYTHONPATH'):
+            environment.remove(key)
+        root = Path(bundle)
+        paths = environment.value('PATH').split(os.pathsep)
+        environment.insert('PATH', os.pathsep.join(
+            p for p in paths if not Path(p.strip('"')).is_relative_to(root)
+        ))
+    environment.insert('PYTHONIOENCODING', 'utf-8')
+    environment.insert('PYTHONUNBUFFERED', '1')
+    return environment
+
+
+@contextmanager
+def _external_dll_search():
+    """Не передавать дочернему процессу путь DLL загрузчика PyInstaller."""
+    if sys.platform != 'win32' or not hasattr(sys, '_MEIPASS'):
+        yield
+        return
+    import ctypes
+
+    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    previous = ctypes.create_unicode_buffer(32768)
+    length = kernel.GetDllDirectoryW(len(previous), previous)
+    if length >= len(previous) or not kernel.SetDllDirectoryW(None):
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        yield
+    finally:
+        if not kernel.SetDllDirectoryW(previous.value or None):
+            raise ctypes.WinError(ctypes.get_last_error())
+
 
 MAX_MEMORY_LOG_CHARS = 1_000_000
 MAX_STRUCTURED_EVENTS = 20_000
@@ -152,10 +192,7 @@ class ManagedProcess(QObject):
         self.process = QProcess(self)
         self.process.setWorkingDirectory(str(self.cwd))
         self.process.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
-        environment = QProcessEnvironment.systemEnvironment()
-        environment.insert('PYTHONIOENCODING', 'utf-8')
-        environment.insert('PYTHONUNBUFFERED', '1')
-        self.process.setProcessEnvironment(environment)
+        self.process.setProcessEnvironment(_process_environment())
         self.process.readyReadStandardOutput.connect(self._read_output)
         self.process.started.connect(self._started)
         self.process.finished.connect(self._finished)
@@ -178,7 +215,10 @@ class ManagedProcess(QObject):
         self.status_key = 'starting'
         self.changed.emit()
         launch_program, launch_arguments = self._launch_command()
-        self.process.start(launch_program, launch_arguments)
+        # В Windows QProcess создаёт процесс внутри start(). Сразу после этого
+        # восстанавливаем путь GUI, не дожидаясь окончания обучения.
+        with _external_dll_search():
+            self.process.start(launch_program, launch_arguments)
 
     def stop(self) -> None:
         if self.process.state() == QProcess.ProcessState.NotRunning:

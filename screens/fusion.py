@@ -27,7 +27,7 @@ from hpo_core.data import TARGET_TITLES
 from point_cloud_canvas import PointCloudCanvas
 from point_cloud_data import load_point_cloud
 from point_cloud_viewer import PointCloudViewerDialog
-from resources import BASE_DIR
+from resources import BASE_DIR, ML_DIR
 from screens.studio import StudioPage, panel, title_label
 from studio_index import LatestRead
 from studio_widgets import open_in_file_manager
@@ -434,7 +434,7 @@ class FusionPage(StudioPage):
         self.save_settings()
         self.clear_output()
         args = [
-            str(BASE_DIR / "fuse_scene.py"),
+            str(ML_DIR / "fuse_scene.py"),
             "--priority",
             *self.priority,
             "--method",

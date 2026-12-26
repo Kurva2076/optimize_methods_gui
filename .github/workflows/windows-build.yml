@@ -45,12 +45,25 @@ jobs:
         shell: pwsh
         run: powershell -ExecutionPolicy Bypass -File .\build_windows.ps1
 
-      - name: Smoke-test packaged executable
+      - name: Test packaged EXE with external Python 3.11 and real PyTorch prediction
         shell: pwsh
         run: |
-          $app = Start-Process -FilePath '.\dist\PointCloudMLStudio.exe' -ArgumentList '--smoke-test' -PassThru
-          if (-not $app.WaitForExit(120000)) { throw "GUI smoke test timed out" }
-          if ($app.ExitCode -ne 0) { throw "GUI smoke test failed ($($app.ExitCode))" }
+          $project = Join-Path $env:RUNNER_TEMP 'ml-smoke'
+          New-Item -ItemType Directory -Force -Path $project | Out-Null
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\setup_ml_environment.ps1 -ProjectRoot $project
+          if ($LASTEXITCODE -ne 0) { throw "ML environment setup failed" }
+          & "$project\.venv311\Scripts\python.exe" -I -c "import sys; print(sys.version); assert sys.version_info[:2] == (3, 11)"
+          if ($LASTEXITCODE -ne 0) { throw "Expected Python 3.11" }
+          $app = Start-Process -FilePath '.\dist\PointCloudMLStudio.exe' -ArgumentList '--smoke-test', '--smoke-ml-dir', ('"' + $project + '"') -PassThru
+          try {
+            if (-not $app.WaitForExit(330000)) { throw "Packaged prediction timed out" }
+            if ($app.ExitCode -ne 0) { throw "Packaged prediction failed ($($app.ExitCode))" }
+          } finally {
+            Get-ChildItem "$project\.studio_logs" -Filter '*.log' -ErrorAction SilentlyContinue | Get-Content
+          }
+          if (-not (Select-String -Path "$project\.studio_logs\*.log" -Pattern '=== F1=' -Quiet)) {
+            throw "No prediction recorded by the packaged GUI"
+          }
 
       - name: Upload Windows executable
         uses: actions/upload-artifact@v4

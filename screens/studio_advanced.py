@@ -55,7 +55,7 @@ from PySide6.QtWidgets import (
 from hpo_core.data import TARGET_TITLES
 from point_cloud_canvas import PointCloudCanvas
 from point_cloud_data import PointCloudData, load_point_cloud
-from resources import BASE_DIR
+from resources import BASE_DIR, ML_DIR
 from screens.artifacts import AdvancedArtifactsPage
 from screens.studio import StudioPage, panel, title_label
 from studio_data import (
@@ -1531,7 +1531,7 @@ class AdvancedTestingPage(StudioPage):
             QMessageBox.warning(self, 'Не удалось сохранить список сцен', str(error))
             return
         arguments = [
-            str(BASE_DIR / 'predict_scene.py'), '--checkpoint', str(checkpoint),
+            str(ML_DIR / 'predict_scene.py'), '--checkpoint', str(checkpoint),
             '--scene-list', str(manifest), '--out-dir', str(output), '--tag', tag,
         ]
         process = self.context.processes.create(f'test:{checkpoint.stem}', str(python), arguments, root)

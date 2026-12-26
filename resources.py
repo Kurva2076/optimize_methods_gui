@@ -1,3 +1,4 @@
+import sys
 from collections.abc import Iterable
 from pathlib import Path
 
@@ -6,6 +7,9 @@ from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication, QStyleFactory
 
 BASE_DIR = Path(__file__).resolve().parent
+# В корне распакованного EXE лежат расширения Python GUI (_ctypes.pyd и др.).
+# Python 3.11 ставит папку скрипта первой в sys.path, поэтому ML-код изолирован.
+ML_DIR = BASE_DIR / 'ml_runtime' if getattr(sys, 'frozen', False) else BASE_DIR
 IMAGES_DIR = BASE_DIR / 'assets' / 'images'
 ICONS_DIR = BASE_DIR / 'assets' / 'icons'
 STYLES_DIR = BASE_DIR / 'assets' / 'styles'

@@ -11,6 +11,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, QSettings, QStandardPaths, Signal
 
+from resources import ML_DIR
 from studio_data import is_project, scan_datasets
 from studio_index import ProjectIndex
 from studio_processes import ProcessRegistry
@@ -59,7 +60,7 @@ class StudioContext(QObject):
         # EXE распаковывается во временную папку. Проект и окружение должны пережить перезапуск.
         base = Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation))
         root = base / 'PointCloud' / 'workspace'
-        source = Path(__file__).resolve().parent
+        source = ML_DIR
         files = ['hpo_pointnet.py', 'predict_scene.py', 'run_all.py', 'summary_report.py']
         files.extend(str(path.relative_to(source)) for path in (source / 'hpo_core').glob('*.py'))
         for name in files:
@@ -169,7 +170,7 @@ class StudioContext(QObject):
         перезаписываем. Отсутствующая или очевидно повреждённая копия
         заменяется атомарно через временный файл.
         """
-        source = Path(__file__).resolve().parent / 'predict_scene.py'
+        source = ML_DIR / 'predict_scene.py'
         target = root / 'predict_scene.py'
         if not source.is_file() or source.resolve() == target.resolve():
             return

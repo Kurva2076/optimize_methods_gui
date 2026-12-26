@@ -43,18 +43,18 @@ if (-not $python) {
     --windowed `
     --name PointCloudMLStudio `
     --add-data 'assets;assets' `
-    --add-data 'hpo_core;hpo_core' `
-    --add-data 'hpo_pointnet.py;.' `
-    --add-data 'predict_scene.py;.' `
-    --add-data 'fuse_scene.py;.' `
-    --add-data 'fusion_inference.py;.' `
-    --add-data 'compare_scene.py;.' `
-    --add-data 'run_all.py;.' `
-    --add-data 'run_all.cmd;.' `
-    --add-data 'run_all.ps1;.' `
-    --add-data 'run_all.sh;.' `
-    --add-data 'summary_report.py;.' `
-    --add-data 'mlstudio_engine_checks.py;.' `
+    --add-data 'hpo_core;ml_runtime/hpo_core' `
+    --add-data 'hpo_pointnet.py;ml_runtime' `
+    --add-data 'predict_scene.py;ml_runtime' `
+    --add-data 'fuse_scene.py;ml_runtime' `
+    --add-data 'fusion_inference.py;ml_runtime' `
+    --add-data 'compare_scene.py;ml_runtime' `
+    --add-data 'run_all.py;ml_runtime' `
+    --add-data 'run_all.cmd;ml_runtime' `
+    --add-data 'run_all.ps1;ml_runtime' `
+    --add-data 'run_all.sh;ml_runtime' `
+    --add-data 'summary_report.py;ml_runtime' `
+    --add-data 'mlstudio_engine_checks.py;ml_runtime' `
     --add-data 'setup_ml_environment.ps1;.' `
     --add-data 'setup_ml_environment.cmd;.' `
     --collect-all laspy `
