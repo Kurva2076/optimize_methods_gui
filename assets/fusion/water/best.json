@@ -7,6 +7,7 @@
   "patch_points": 16384,
   "seed": 42,
   "threshold": 0.69,
+  "val": {"f1": 0.9233755664071093},
   "params": {
     "lr": 0.00064,
     "weight_decay": 4e-05,

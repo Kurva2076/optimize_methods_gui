@@ -79,6 +79,10 @@ def test_tabs_keep_selected_file_and_route_checkpoint(tmp_path, monkeypatch, wai
     assert page.models.item(0, 1).text() == 'Импорт'
     assert page.models.item(0, 4).text() == '—'
     assert page.models.item(1, 1).text() == 'Встроенная'
+    assert page.models.horizontalHeaderItem(4).text() == 'F1 (val)'
+    for row in range(1, 6):
+        assert 0 < float(page.models.item(row, 4).text()) <= 1
+        assert 'валидации' in page.models.item(row, 4).toolTip()
     page.test_button.click()
     page.folder.click()
     assert paths == [str(model)]

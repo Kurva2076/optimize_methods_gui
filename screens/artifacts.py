@@ -123,7 +123,7 @@ class AdvancedArtifactsPage(StudioPage):
         models, models_layout = panel()
         self.models = QTableWidget(0, 7)
         self.models.setHorizontalHeaderLabels(
-            ('Модель / прогон', 'Источник', 'Класс', 'Признаки', 'F1', 'Размер', 'Путь')
+            ('Модель / прогон', 'Источник', 'Класс', 'Признаки', 'F1 (val)', 'Размер', 'Путь')
         )
         self.models.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.models.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -286,7 +286,10 @@ class AdvancedArtifactsPage(StudioPage):
                 item = QTableWidgetItem(value)
                 if column == 0:
                     item.setData(Qt.ItemDataRole.UserRole, entry)
-                item.setToolTip(value)
+                if column == 4 and entry.f1 is not None:
+                    item.setToolTip(f'F1 на валидации при обучении модели: {value}')
+                else:
+                    item.setToolTip(value)
                 self.models.setItem(row, column, item)
         self.models.setCurrentCell(current, 0)
         self.models.blockSignals(False)
