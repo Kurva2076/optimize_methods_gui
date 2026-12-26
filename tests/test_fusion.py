@@ -197,3 +197,63 @@ def test_recombine_no_torch_and_compare(monkeypatch, tmp_path):
     np.save(source, np.column_stack(([2, 9, 5, 6], xyz[::-1])))
     with pytest.raises(ValueError, match="XYZ"):
         main()
+
+
+def test_rescan_rechecks_prediction_without_json_change(studio, wait_for_ui):
+    context, folder = studio
+    path = context.project_root / "tests"
+    path.mkdir()
+    scene = folder / "001_cleaned.npy"
+    report = {"model": {"target": "ground"}, "scenes": [{"scene": scene.name, "path": str(scene)}]}
+    (path / "scenes__run.json").write_text(json.dumps(report))
+    pred = path / "001_cleaned__run.npy"
+    np.save(pred, np.ones(21))
+    page = AdvancedTestingPage(context)
+    wait_for_ui(lambda: page._prediction is not None)
+    page.mode_buttons["prediction"].click()
+
+    def refresh():
+        page._rescan()
+        assert page._prediction is None
+        wait_for_ui(lambda: not context.index.busy and not page._preview.busy and not page._report.busy)
+
+    np.save(pred, np.zeros(21))
+    refresh()
+    assert np.all(page._prediction == 0)
+    pred.unlink()
+    refresh()
+    assert page._prediction is None and not page.mode_buttons["prediction"].isEnabled()
+    assert "Нет прогноза" in page.legend.text()
+    np.save(pred, np.ones(21))
+    refresh()
+    assert page.mode_buttons["prediction"].isEnabled() and np.all(page._prediction == 1)
+    page.deleteLater()
+
+
+def test_selection_survives_dataset_change_and_report_reordering(studio, wait_for_ui):
+    context, folder = studio
+    path = context.project_root / "tests"
+    path.mkdir()
+    scenes = [{"path": str(p), "scene": p.name} for p in sorted(folder.glob("*.npy"))]
+    report = path / "scenes__run.json"
+    report.write_text(json.dumps({"scenes": scenes}))
+    page = AdvancedTestingPage(context)
+    wait_for_ui(lambda: page.canvas.cloud is not None)
+    page.result_scene.setCurrentIndex(1)
+    wait_for_ui(lambda: not page._preview.busy)
+
+    def refresh(row):
+        page._rescan()
+        wait_for_ui(lambda: not context.index.busy and not page._report.busy and not page._preview.busy)
+        assert page.result_scene.currentIndex() == page.scene_table.currentIndex().row() == row
+        assert page.canvas.cloud.path.name == scenes[row]["scene"]
+
+    np.save(folder / "extra.npy", np.zeros((20, 9)))
+    refresh(1)
+    scenes.reverse()
+    report.write_text(json.dumps({"scenes": scenes}, indent=2))
+    refresh(2)
+    scenes.pop(2)
+    report.write_text(json.dumps({"scenes": scenes}))
+    refresh(0)
+    page.deleteLater()

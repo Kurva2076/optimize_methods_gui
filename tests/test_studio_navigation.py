@@ -94,7 +94,7 @@ def test_shared_index_selection_and_test_shortcut(tmp_path, monkeypatch, wait_fo
         assert pages['testing'].dataset_combo.count() == 1
         window.show_studio_section('artifacts')
         artifacts = pages['artifacts']
-        wait_for_ui(lambda: not artifacts._scan.busy)
+        wait_for_ui(lambda: not context.index.busy)
         artifacts.tabs.button(1).click()
         app.processEvents()
         assert artifacts.models.rowCount() == 6
@@ -120,3 +120,47 @@ def test_shared_index_selection_and_test_shortcut(tmp_path, monkeypatch, wait_fo
         window.close()
         window.deleteLater()
         app.processEvents()
+
+
+def test_navigation_during_processing_keeps_input_locked(tmp_path, monkeypatch, wait_for_ui):
+    import workers
+
+    app = QApplication.instance() or QApplication([])
+    context = StudioContext(settings=QSettings(str(tmp_path / 'test.ini'), QSettings.Format.IniFormat))
+    folder = project(tmp_path / 'project')
+    context.set_project(folder.parent)
+    inputs = tmp_path / 'input'
+    inputs.mkdir()
+    (inputs / 'a.xyz').touch()
+    started, release = Event(), Event()
+
+    def delayed(path, staging):
+        started.set()
+        release.wait(5)
+        return workers.FileProcessingResult(path, True)
+
+    monkeypatch.setattr(workers, '_process_xyz', delayed)
+    monkeypatch.setattr(main_window, 'StudioContext', lambda parent: context)
+    window = main_window.MainWindow()
+    window.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+    window.show()
+    screen = window.preprocessing_screen
+    messages = []
+    monkeypatch.setattr(screen, '_show_message', lambda *args: messages.append(args))
+    try:
+        screen.load_directory(str(inputs))
+        screen.load_output_directory(str(folder))
+        wait_for_ui(lambda: not screen._preparing)
+        screen.start_optimization()
+        wait_for_ui(started.is_set)
+        window.sidebar.buttons['artifacts'].click()
+        assert window.stack.currentWidget() is window.studio_pages['artifacts']
+        assert screen.is_busy() and not screen.optimize_button.isEnabled()
+        assert not screen.drop_zone.isEnabled()
+    finally:
+        release.set()
+        wait_for_ui(lambda: screen._thread is None and not context.index.busy)
+        window.close()
+        window.deleteLater()
+        app.processEvents()
+    assert not messages

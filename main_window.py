@@ -132,13 +132,6 @@ class MainWindow(QMainWindow):
         page = self.studio_pages.get(section)
         if page is None:
             return
-        if self.preprocessing_screen.is_busy():
-            QMessageBox.warning(
-                self,
-                'Идёт обработка',
-                'Дождитесь завершения обработки перед переходом на другой экран.',
-            )
-            return
         self.stack.setCurrentWidget(page)
         self.sidebar.set_active(section)
         page.refresh()
@@ -148,7 +141,9 @@ class MainWindow(QMainWindow):
         self.studio_pages['testing'].choose_model(path)
 
     def _on_busy_changed(self, _busy: bool) -> None:
-        self.sidebar.setEnabled(not self.preprocessing_screen.is_busy())
+        self.sidebar.buttons['preprocessing'].setText(
+            'Предобработка · идёт' if _busy else 'Предобработка'
+        )
         if not _busy:
             self.studio_context.index.refresh(force=True)
             self.sidebar.update_context()

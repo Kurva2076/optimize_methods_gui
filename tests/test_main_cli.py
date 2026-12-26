@@ -42,7 +42,7 @@ def test_parse_application_arguments_accepts_packaged_smoke_test() -> None:
 
 
 def test_apply_initial_directories_fills_preprocessing_screen(
-    tmp_path: Path,
+    tmp_path: Path, wait_for_ui,
 ) -> None:
     app = QApplication.instance() or QApplication([])
     input_directory = tmp_path / 'input'
@@ -59,6 +59,7 @@ def test_apply_initial_directories_fills_preprocessing_screen(
         if isinstance(screen, PreprocessingScreen)
     )
 
+    wait_for_ui(lambda: not preprocessing._preparing)
     assert preprocessing.input_dir == str(input_directory)
     assert preprocessing.output_dir == str(output_directory)
     assert [path.name for path in preprocessing.all_files] == ['cloud.xyz']

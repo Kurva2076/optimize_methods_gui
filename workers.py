@@ -1,4 +1,5 @@
 import hashlib
+import json
 import sqlite3
 import time
 from contextlib import closing
@@ -62,6 +63,9 @@ class OptimizationWorker(QObject):
                             'CREATE TABLE IF NOT EXISTS completed ('
                             'name TEXT PRIMARY KEY, version TEXT, source BLOB, output BLOB)'
                         )
+                        columns = {row[1] for row in db.execute('PRAGMA table_info(completed)')}
+                        if 'details' not in columns:
+                            db.execute('ALTER TABLE completed ADD COLUMN details TEXT')
                         self._run_files(Path(tmp), db)
                 else:
                     self._run_files(Path(tmp), None)
@@ -83,20 +87,32 @@ class OptimizationWorker(QObject):
                     self.file_processed.emit(result, time.perf_counter() - started_at, False)
                     continue
                 previous = db.execute(
-                    'SELECT output FROM completed WHERE name=? AND version=? AND source=?',
+                    'SELECT output, details FROM completed WHERE name=? AND version=? AND source=?',
                     (path.name, _PIPELINE, source_hash),
                 ).fetchone()
                 output = self.output_dir / f'{path.stem}_cleaned.npy'
                 if previous and output.is_file() and _digest(output) == previous[0]:
+                    # Старые журналы содержат только хеши. Не подменяем
+                    # отсутствующие в них измерения нулями.
                     result = FileProcessingResult(path, True, output_path=output)
+                    if previous[1]:
+                        try:
+                            info = json.loads(previous[1])
+                            result = FileProcessingResult(path, True, output_path=output, **info)
+                        except (TypeError, ValueError):
+                            pass
                     self.file_processed.emit(result, time.perf_counter() - started_at, True)
                     continue
 
             result = _process_xyz(path, staging)
             if db is not None and result.success:
+                details = {
+                    key: value for key, value in vars(result).items()
+                    if key not in ('input_path', 'success', 'output_path')
+                }
                 with db:
                     db.execute(
-                        'INSERT OR REPLACE INTO completed VALUES (?, ?, ?, ?)',
-                        (path.name, _PIPELINE, source_hash, _digest(result.output_path)),
+                        'INSERT OR REPLACE INTO completed (name, version, source, output, details) VALUES (?, ?, ?, ?, ?)',
+                        (path.name, _PIPELINE, source_hash, _digest(result.output_path), json.dumps(details)),
                     )
             self.file_processed.emit(result, time.perf_counter() - started_at, False)

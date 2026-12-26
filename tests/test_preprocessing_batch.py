@@ -85,7 +85,7 @@ def test_failed_export_preserves_original_and_stops(tmp_path, monkeypatch):
     assert list(output.iterdir()) == [original]
 
 
-def test_manifest_progress_and_selection_for_508_rows(tmp_path, monkeypatch):
+def test_manifest_progress_and_selection_for_508_rows(tmp_path, monkeypatch, wait_for_ui):
     app = QApplication.instance() or QApplication([])
     inputs = tmp_path / 'исходники'
     inputs.mkdir()
@@ -99,6 +99,7 @@ def test_manifest_progress_and_selection_for_508_rows(tmp_path, monkeypatch):
     screen.show()
     screen.load_directory(str(inputs))
     screen.load_output_directory(str(output))
+    wait_for_ui(lambda: not screen._preparing)
     assert screen.file_table.rowCount() == 508
     screen.file_table.cellClicked.emit(0, 4)
     screen.file_table.cellClicked.emit(0, 4)
@@ -155,3 +156,98 @@ def test_large_report_builds_only_selected_scene():
     assert popup.details.itemAt(0).widget().findChild(QLabel, 'infoFileName').text() == '507.xyz'
     assert popup.details.count() == 1
     popup.deleteLater()
+
+
+def test_directory_preparation_is_async_and_late_results_are_discarded(tmp_path, monkeypatch, wait_for_ui):
+    from threading import Event, get_ident
+
+    from screens import preprocessing
+
+    app = QApplication.instance() or QApplication([])
+    started, release = Event(), Event()
+    gui_thread = get_ident()
+    read = preprocessing._input_files
+    old, new = tmp_path / 'old', tmp_path / 'new'
+    old.mkdir()
+    new.mkdir()
+    (old / 'old.xyz').touch()
+    (new / 'new.XYZ').touch()
+
+    def delayed(directory):
+        assert get_ident() != gui_thread
+        if directory == str(old):
+            started.set()
+            release.wait(5)
+        return read(directory)
+
+    monkeypatch.setattr(preprocessing, '_input_files', delayed)
+    screen = PreprocessingScreen()
+    try:
+        screen.load_directory(str(old))
+        wait_for_ui(started.is_set)
+        assert not screen.optimize_button.isEnabled() and 'Подготовка' in screen.status_title.text()
+        screen.load_directory(str(new))
+    finally:
+        release.set()
+    wait_for_ui(lambda: not screen._preparing)
+    assert screen.optimize_button.isEnabled()
+    assert screen.all_files == [new / 'new.XYZ']
+    screen.load_directory(str(tmp_path / 'missing'))
+    wait_for_ui(lambda: not screen._preparing)
+    assert not screen.all_files and 'Не удалось' in screen.status_title.text()
+    screen.deleteLater()
+    app.processEvents()
+
+
+def test_resumed_files_keep_details_and_separate_counts(tmp_path, wait_for_ui):
+    app = QApplication.instance() or QApplication([])
+    source = tmp_path / 'input'
+    source.mkdir()
+    output = tmp_path / 'results'
+    file = source / 'one.xyz'
+    _scene(file)
+    results, errors = _process([file], output, True)
+    assert not errors
+    original = results[0][0].to_dict()
+    screen = PreprocessingScreen()
+    screen.resume_box.setChecked(True)
+    for count in (1, 2):
+        if count == 2:
+            _scene(source / 'two.xyz', seed=9)
+        screen.load_directory(str(source))
+        screen.load_output_directory(str(output))
+        wait_for_ui(lambda: not screen._preparing)
+        screen.start_optimization()
+        wait_for_ui(lambda: screen._thread is None)
+        assert screen.additional_info_button.isEnabled()
+        assert len(screen.preprocessing_info) == count
+        entry = screen.preprocessing_info[0]
+        assert entry['reused'] and entry['rows_loaded'] == original['rows_loaded']
+        assert entry['filters_result'] == original['filters_result']
+        assert f'Сохранено {count-1}' in screen.status_desc.text()
+        assert 'Уже готово 1' in screen.status_desc.text()
+        popup = PreprocessingInfoPopup(screen.preprocessing_info)
+        assert popup.findChild(QLabel, 'infoFileName').text() == file.name
+        popup.deleteLater()
+    screen.deleteLater()
+    app.processEvents()
+
+
+def test_legacy_journal_still_reuses_verified_output(tmp_path):
+    import sqlite3
+    from contextlib import closing
+
+    output = tmp_path / 'results'
+    output.mkdir()
+    file = tmp_path / 'one.xyz'
+    _scene(file)
+    result = output / 'one_cleaned.npy'
+    np.save(result, np.ones((3, 9)))
+    with closing(sqlite3.connect(output / '.pointcloud-progress.sqlite')) as db:
+        db.execute('CREATE TABLE completed(name TEXT PRIMARY KEY, version TEXT, source BLOB, output BLOB)')
+        db.execute('INSERT INTO completed VALUES (?, ?, ?, ?)',
+                   (file.name, workers._PIPELINE, workers._digest(file), workers._digest(result)))
+        db.commit()
+    entries, errors = _process([file], output, True)
+    assert not errors and entries[0][1]
+    assert entries[0][0].input_points is None

@@ -83,6 +83,7 @@ class Snapshot:
     datasets: tuple[DatasetInfo, ...] = ()
     models: tuple[ArtifactInfo, ...] = ()
     reports: tuple[tuple[Path, int], ...] = ()
+    artifacts: tuple[ArtifactInfo, ...] = ()
 
 
 def _scan(root, linked, previous):
@@ -102,8 +103,10 @@ def _scan(root, linked, previous):
         except FileNotFoundError:
             continue
     reports.sort(key=lambda entry: entry[1], reverse=True)
-    models = tuple(a for a in scan_artifacts(root) if a.category == 'Модели')
-    return Snapshot(root, tuple(datasets), models, tuple(reports))
+    artifacts = tuple(scan_artifacts(root, include_bundled=True))
+    # Встроенные модели в «Тестировании» добавляются с русскими именами.
+    models = tuple(a for a in artifacts if a.category == 'Модели' and a.source != 'Встроенная')
+    return Snapshot(root, tuple(datasets), models, tuple(reports), artifacts)
 
 
 class ProjectIndex(QObject):

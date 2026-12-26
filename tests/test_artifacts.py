@@ -174,3 +174,55 @@ def test_artifacts_to_testing_in_main_window(tmp_path, monkeypatch, wait_for_ui)
         window.close()
         window.deleteLater()
         app.processEvents()
+
+
+def test_trial_metadata_uses_number_not_row_or_run_winner(tmp_path):
+    run = tmp_path / 'runs' / 'manual'
+    run.mkdir(parents=True)
+    (run / 'best.json').write_text('{"target":"water","f1":0.95}')
+    (run / 'trials.csv').write_text('number,f1,target,features\n4,0,ground,xyz\n1,0.42,,\n3,nan,,\n')
+    for n in (1, 2, 3, 4):
+        folder = run / f'trial_{n:04d}'
+        folder.mkdir()
+        (folder / 'best.pt').touch()
+    (run / 'trial_0001' / 'config.json').write_text('{"target":"noise","features":"xyz_hag"}')
+    (run / 'trial_0002' / 'metrics.json').write_text('{"best":{"f1":0.31}}')
+    items = {e.path.parent.name: (e.target, e.features, e.f1) for e in scan_artifacts(tmp_path)}
+    assert items == {
+        'trial_0001': ('noise', 'xyz_hag', 0.42), 'trial_0002': ('', '', 0.31),
+        'trial_0003': ('', '', None), 'trial_0004': ('ground', 'xyz', 0),
+    }
+
+
+def test_artifacts_reuse_project_snapshot_until_refresh(tmp_path, monkeypatch, wait_for_ui):
+    import studio_index
+
+    app = QApplication.instance() or QApplication([])
+    context = project(tmp_path)
+    scans = []
+    original = studio_index.scan_artifacts
+
+    def counted(root, **kwargs):
+        scans.append(root)
+        return original(root, **kwargs)
+
+    monkeypatch.setattr(studio_index, 'scan_artifacts', counted)
+    context.index.refresh()
+    wait_for_ui(lambda: not context.index.busy)
+    page = artifacts.AdvancedArtifactsPage(context)
+    page.refresh()
+    page.refresh()
+    assert scans == [tmp_path.resolve()] and not context.index.busy
+    report = tmp_path / 'runs' / 'report.md'
+    report.parent.mkdir()
+    report.write_text('New')
+    page.refresh(force=True)
+    wait_for_ui(lambda: page.copy.isEnabled())
+    assert page.markdown.toPlainText() == 'New'
+    assert len(scans) == 2
+    report.unlink()
+    context.index.invalidate()
+    wait_for_ui(lambda: not context.index.busy)
+    assert page.tree.topLevelItemCount() == 0
+    page.deleteLater()
+    app.processEvents()

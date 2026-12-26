@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from functools import partial
 from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal, Slot
@@ -26,7 +25,7 @@ from PySide6.QtWidgets import (
 
 from hpo_core.data import TARGET_TITLES
 from screens.studio import StudioPage, panel, title_label
-from studio_data import ArtifactInfo, human_bytes, read_text_preview, scan_artifacts
+from studio_data import ArtifactInfo, human_bytes, read_text_preview
 from studio_index import LatestRead
 from studio_widgets import ProjectPathLabel, action_icon, open_in_file_manager
 
@@ -39,20 +38,19 @@ class AdvancedArtifactsPage(StudioPage):
     def __init__(self, context, parent: QWidget | None = None) -> None:
         super().__init__(context, parent)
         self._root: Path | None = None
-        self._scan = LatestRead(self)
-        self._scan.ready.connect(self._scanned)
-        self._scan.failed.connect(self._failed)
+        context.index.changed.connect(self._index_changed)
+        context.index.failed.connect(self._failed)
         self._reader = LatestRead(self)
         self._reader.ready.connect(self._loaded)
         self._reader.failed.connect(self._failed)
-        self.artifacts: list[ArtifactInfo] = []
+        self.artifacts: tuple[ArtifactInfo, ...] = ()
         self._selection: dict[str, Path] = {}
         self._current: ArtifactInfo | None = None
         self._text = ''
 
         refresh = QPushButton('Обновить')
         refresh.setObjectName('secondaryButton')
-        refresh.clicked.connect(self.refresh)
+        refresh.clicked.connect(lambda: self.refresh(force=True))
         self.add_header('Артефакты', 'Отчёты и журналы прогонов, обученные и встроенные модели.', [refresh])
         row = QHBoxLayout()
         self.tabs = QButtonGroup(self)
@@ -167,7 +165,6 @@ class AdvancedArtifactsPage(StudioPage):
         # Основное окно вызывает refresh при активации. Не рендерим тяжёлый
         # отчёт в фоне, когда пользователь выбирает проект или датасет.
         if root != self._root:
-            self._scan.cancel()
             self._reader.cancel()
             self._root = None
         if self.isVisible():
@@ -190,12 +187,11 @@ class AdvancedArtifactsPage(StudioPage):
             QTreeWidget::branch:has-children:open {{ image: url(pcicons:collapse{suffix}.svg); }}
         """)
 
-    def refresh(self) -> None:
+    def refresh(self, *, force=False) -> None:
         root = self.context.project_root
         if root != self._root:
-            self._scan.cancel()
             self._root = root
-            self.artifacts = []
+            self.artifacts = ()
             self._selection.clear()
             for index, name in enumerate(CATEGORIES):
                 self.tabs.button(index).setText(name)
@@ -205,8 +201,21 @@ class AdvancedArtifactsPage(StudioPage):
         if root is None:
             self.status.setText('Откройте проект')
             return
-        self.status.setText('Обновление…')
-        self._scan.start(partial(scan_artifacts, root, include_bundled=True))
+        index = self.context.index
+        if force or index.snapshot.root != root:
+            index.refresh(force=force)
+        self._index_changed()
+
+    def _index_changed(self):
+        index = self.context.index
+        if self._root is None or index.snapshot.root != self._root:
+            return
+        if index.busy:
+            self.status.setText('Обновление…')
+        elif index.snapshot.artifacts != self.artifacts:
+            self._scanned(index.snapshot.artifacts)
+        else:
+            self.status.clear()
 
     @Slot(str)
     def _failed(self, error: str) -> None:
@@ -214,7 +223,7 @@ class AdvancedArtifactsPage(StudioPage):
         self.status.setToolTip(error)
 
     @Slot(object)
-    def _scanned(self, artifacts: list[ArtifactInfo]) -> None:
+    def _scanned(self, artifacts: tuple[ArtifactInfo, ...]) -> None:
         self.status.clear()
         self.status.setToolTip('')
         visible = CATEGORIES[self.tabs.checkedId()]

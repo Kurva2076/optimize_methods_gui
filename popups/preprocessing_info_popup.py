@@ -86,6 +86,11 @@ class PreprocessingInfoPopup(BasePopup):
         file_name.setObjectName("infoFileName")
         file_name.setTextFormat(Qt.TextFormat.PlainText)
         layout.addWidget(file_name)
+        if data.get("reused"):
+            if data.get("rows_loaded") is None:
+                layout.addWidget(QLabel("Результат проверен. В старом журнале нет подробной статистики."))
+                return
+            layout.addWidget(QLabel("Использован проверенный результат предыдущей обработки."))
 
         summary = QFrame()
         summary.setObjectName("infoSummaryCard")

@@ -886,7 +886,9 @@ class AdvancedRunsPage(StudioPage):
             return
         path = run.path
         self._reset_delete()
-        if not QFile.moveToTrash(str(path)):
+        if QFile.moveToTrash(str(path)):
+            self.context.index.invalidate()
+        else:
             QMessageBox.warning(self, 'Не удалось удалить', f'Не удалось переместить в корзину: {path}')
         self.refresh()
 
@@ -1345,6 +1347,8 @@ class AdvancedTestingPage(StudioPage):
         body.addWidget(preview, 1)
         self.root.addLayout(body, 1)
         self._snapshot = None
+        self._refresh_requested = False
+        self._scene_selection = None
         self._wanted_model = None
         self._new_report = None
         self._report = LatestRead(self)
@@ -1361,6 +1365,10 @@ class AdvancedTestingPage(StudioPage):
         self.legend.setText(escape(message))
 
     def _rescan(self):
+        # Прогноз хранится отдельно от JSON и может измениться сам по себе.
+        self._refresh_requested = True
+        self._reset_cloud()
+        self.legend.setText('Проверка результатов…')
         self.context.index.refresh(force=True)
 
     def refresh(self):
@@ -1378,7 +1386,10 @@ class AdvancedTestingPage(StudioPage):
 
     def _display_index(self):
         snapshot = self.context.index.snapshot
-        if self._snapshot is snapshot and not self._wanted_model:
+        reload_result = self._refresh_requested and not self.context.index.busy
+        if reload_result:
+            self._refresh_requested = False
+        if self._snapshot is snapshot and not self._wanted_model and not reload_result:
             return
         previous = self._snapshot
         self._snapshot = snapshot
@@ -1386,6 +1397,7 @@ class AdvancedTestingPage(StudioPage):
         if previous is not None and root != previous.root:
             self._wanted_model = None
             self._new_report = None
+            self._scene_selection = None
         previous_result = self._new_report or self.current_result_path
         previous_count = self.scene_count.value()
         previous_model = self.model_combo.currentData()
@@ -1415,7 +1427,17 @@ class AdvancedTestingPage(StudioPage):
         self.dataset_combo.setCurrentIndex(max(0, self.dataset_combo.findData(previous_dataset)))
         self.update_scene_limit()
         self.scene_count.setValue(previous_count)
-        if previous and previous.root == root and previous.reports == snapshot.reports and previous.datasets == snapshot.datasets:
+        if previous and previous.root == root and previous.reports == snapshot.reports and not self._new_report:
+            if reload_result or previous.datasets != snapshot.datasets:
+                # Список отчётов тот же. Перепроверяем текущую сцену, включая
+                # привязку перенесённого файла к обновлённому датасету.
+                scene = self.result_scene.currentData()
+                if isinstance(scene, dict):
+                    self._load_result_cloud(scene)
+                elif reload_result and self.current_result_path:
+                    self.select_result(self.result_list.currentRow())
+                elif not self.current_result_path:
+                    self._reset_cloud()
             return
         self._reset_result()
         self.result_list.clear()
@@ -1536,9 +1558,14 @@ class AdvancedTestingPage(StudioPage):
             else []
         )
         scenes = [scene for scene in scenes if isinstance(scene, dict)]
+        row = next(
+            (i for i, scene in enumerate(scenes)
+             if (self.current_result_path, scene.get('path') or scene.get('scene')) == self._scene_selection),
+            0 if scenes else -1,
+        )
         self.result_scene.blockSignals(True)
         self.scene_model.replace(scenes)
-        self.result_scene.setCurrentIndex(0 if scenes else -1)
+        self.result_scene.setCurrentIndex(row)
         self.result_scene.blockSignals(False)
         if scenes:
             best = max((scene for scene in scenes if isinstance(scene, dict)), key=lambda item: float(item.get('f1', -1)), default={})
@@ -1550,8 +1577,7 @@ class AdvancedTestingPage(StudioPage):
                 f'Precision {aggregate["precision"]:.4f} · Recall {aggregate["recall"]:.4f} · '
                 f'Лучшая сцена: {best.get("scene", "—")}'
             )
-            self.result_scene.setCurrentIndex(0)
-            self.select_result_scene(0)
+            self.select_result_scene(row)
         else:
             self.overall_metrics.setText('Итоговых метрик пока нет.')
             self.metrics.setText('Файл результата пока не содержит готовых сцен.')
@@ -1579,6 +1605,7 @@ class AdvancedTestingPage(StudioPage):
         scene = self.result_scene.itemData(index)
         if not isinstance(scene, dict):
             return
+        self._scene_selection = (self.current_result_path, scene.get('path') or scene.get('scene'))
         if self.scene_table.currentIndex().row() != index:
             self.scene_table.selectRow(index)
         self.confusion.clearContents()

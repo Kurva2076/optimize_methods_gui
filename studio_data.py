@@ -253,7 +253,7 @@ def read_trials(path: Path) -> tuple[dict[str, str], ...]:
     try:
         with path.open(encoding='utf-8-sig', newline='') as stream:
             return tuple(dict(row) for row in csv.DictReader(stream))
-    except (OSError, csv.Error):
+    except (OSError, UnicodeError, csv.Error):
         return ()
 
 
@@ -309,7 +309,9 @@ def scan_runs(root: str | Path, runs_directory: str | Path | None = None) -> lis
     return result
 
 
-def _model_metadata(path: Path) -> tuple[str, str, float | None]:
+def _model_metadata(
+    path: Path, trials: dict[Path, dict[int, dict[str, str]]],
+) -> tuple[str, str, float | None]:
     """Метаданные конкретного файла, без загрузки PyTorch и десериализации весов."""
     config = path.with_suffix('.json')
     if path.name == 'best_model.pt':
@@ -321,17 +323,38 @@ def _model_metadata(path: Path) -> tuple[str, str, float | None]:
         score = validation.get('f1')
     if type(score) not in (int, float) or not 0 <= score <= 1:
         score = None
-    return (
-        _first_text(best, ('target',)),
-        _first_text(best, ('features', 'feature_set')),
-        score,
-    )
+    target = _first_text(best, ('target',))
+    features = _first_text(best, ('features', 'feature_set'))
+    match = re.fullmatch(r'trial_(\d+)', path.parent.name)
+    if path.name == 'best.pt' and match:
+        # best.json в корне относится только к победителю. Для остальных
+        # испытаний используем их собственные файлы и строку по номеру.
+        run = path.parent.parent
+        if run not in trials:
+            trials[run] = {
+                int(row['number']): row for row in read_trials(run / 'trials.csv')
+                if (row.get('number') or '').isdecimal()
+            }
+        row = trials[run].get(int(match[1]), {})
+        config = _read_json(path.with_name('config.json'))
+        target = target or _first_text(config, ('target',)) or row.get('target') or ''
+        features = features or _first_text(config, ('features', 'feature_set')) or row.get('features') or ''
+        if score is None:
+            try:
+                score = float(row.get('f1'))
+            except (TypeError, ValueError):
+                metrics = _read_json(path.with_name('metrics.json')).get('best')
+                score = metrics.get('f1') if isinstance(metrics, dict) else None
+            if type(score) not in (int, float) or not 0 <= score <= 1:
+                score = None
+    return target, features, score
 
 
 def scan_artifacts(root: str | Path, *, include_bundled: bool = False) -> list[ArtifactInfo]:
     """Один обход каталогов. Совпадающие имена в разных папках не являются дублями."""
     project = Path(root).expanduser().resolve()
     artifacts: list[ArtifactInfo] = []
+    trials: dict[Path, dict[int, dict[str, str]]] = {}
     runs_root = project / 'runs'
     categories = {'.md': 'Документы', '.pt': 'Модели', '.log': 'Логи'}
 
@@ -343,7 +366,7 @@ def scan_artifacts(root: str | Path, *, include_bundled: bool = False) -> list[A
             stat = path.stat()
         except OSError:
             return
-        target, features, f1 = _model_metadata(path) if category == 'Модели' else ('', '', None)
+        target, features, f1 = _model_metadata(path, trials) if category == 'Модели' else ('', '', None)
         artifacts.append(ArtifactInfo(
             path, category, run, source, target, features, f1, stat.st_size, stat.st_mtime_ns, relative,
         ))
