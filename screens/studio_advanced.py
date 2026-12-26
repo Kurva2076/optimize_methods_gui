@@ -20,7 +20,7 @@ from pathlib import Path, PureWindowsPath
 from typing import Any
 
 import numpy as np
-from PySide6.QtCore import QFile, QPointF, QRectF, Qt, QTimer
+from PySide6.QtCore import QAbstractTableModel, QFile, QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import (
     QBrush,
     QColor,
@@ -46,10 +46,9 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QPushButton,
     QSpinBox,
-    QStackedWidget,
+    QTableView,
     QTableWidget,
     QTableWidgetItem,
-    QTextBrowser,
     QWidget,
 )
 
@@ -57,17 +56,16 @@ from hpo_core.data import TARGET_TITLES
 from point_cloud_canvas import PointCloudCanvas
 from point_cloud_data import PointCloudData, load_point_cloud
 from resources import BASE_DIR
+from screens.artifacts import AdvancedArtifactsPage
 from screens.studio import StudioPage, panel, title_label
 from studio_data import (
     ArtifactInfo,
     DatasetInfo,
     RunInfo,
-    human_bytes,
-    read_text_preview,
-    scan_artifacts,
     scan_runs,
 )
-from studio_dialogs import LaunchDialog, TestModelDialog, write_json_exclusive
+from studio_dialogs import LaunchDialog, write_json_exclusive
+from studio_index import LatestRead
 from studio_processes import ManagedProcess
 from studio_widgets import action_icon, open_in_file_manager
 
@@ -811,23 +809,7 @@ class AdvancedRunsPage(StudioPage):
         if run is None:
             return
         dialog = LaunchDialog(self.context, parent=self)
-        for name, value in (('run_name', run.name), ('target', run.target), ('features', run.features)):
-            widget = getattr(dialog, name, None)
-            if widget is None or not value:
-                continue
-            if hasattr(widget, 'setText'):
-                widget.setText(value)
-            elif hasattr(widget, 'setCurrentText'):
-                widget.setCurrentText(value)
-        launch = run.best.get('launch') if isinstance(run.best, dict) else None
-        if isinstance(launch, dict):
-            for key in ('seed', 'epochs', 'patch_points', 'patches_per_scene', 'workers'):
-                widget = getattr(dialog, key, None)
-                value = launch.get(key)
-                if widget is not None and isinstance(value, int) and hasattr(widget, 'setValue'):
-                    widget.setValue(value)
-        if hasattr(dialog, '_update_command'):
-            dialog._update_command()
+        dialog.restore_run(run)
         dialog.exec()
 
     def export_params(self) -> Path | None:
@@ -1188,20 +1170,58 @@ class AdvancedLivePage(StudioPage):
         if process is None:
             return
         dialog = LaunchDialog(self.context, parent=self)
-        command = list(process.command)
-        mapping = {'--target': 'target', '--features': 'features', '--output-dir': 'run_name'}
-        for flag, name in mapping.items():
-            if flag not in command:
-                continue
-            value = command[command.index(flag) + 1]
-            widget = getattr(dialog, name, None)
-            if name == 'run_name':
-                value = Path(value).name
-            if widget is not None and hasattr(widget, 'setText'):
-                widget.setText(value)
-            elif widget is not None and hasattr(widget, 'setCurrentText'):
-                widget.setCurrentText(value)
+        dialog.restore_command(list(process.command))
         dialog.exec()
+
+
+class ResultSceneModel(QAbstractTableModel):
+    """Таблица и список сцен используют один набор данных отчёта."""
+
+    columns = ('scene', 'iou', 'f1', 'precision', 'recall', 'errors', 'not_covered')
+    headers = ('Сцена', 'IoU', 'F1', 'Precision', 'Recall', 'FP + FN', 'Не покрыто')
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.rows = []
+
+    def replace(self, scenes):
+        self.beginResetModel()
+        self.rows = scenes
+        self.endResetModel()
+
+    def rowCount(self, parent=None):
+        return 0 if parent is not None and parent.isValid() else len(self.rows)
+
+    def columnCount(self, parent=None):
+        return 0 if parent is not None and parent.isValid() else len(self.columns)
+
+    def headerData(self, section, orientation, role):
+        if role == Qt.ItemDataRole.DisplayRole and orientation == Qt.Orientation.Horizontal:
+            return self.headers[section]
+
+    def data(self, index, role):
+        if not index.isValid():
+            return None
+        scene = self.rows[index.row()]
+        key = self.columns[index.column()]
+        value = scene.get(key, '')
+        if role == Qt.ItemDataRole.UserRole:
+            return scene
+        if role == Qt.ItemDataRole.TextAlignmentRole:
+            return Qt.AlignmentFlag.AlignCenter
+        if role in (Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.ToolTipRole):
+            if key == 'errors':
+                matrix = scene.get('confusion')
+                try:
+                    value = int(matrix[0][1]) + int(matrix[1][0])
+                except (IndexError, TypeError, ValueError):
+                    value = ''
+            return f'{value:.4f}' if isinstance(value, float) else str(value)
+        if key == 'iou' and isinstance(value, (int, float)):
+            if role == Qt.ItemDataRole.BackgroundRole:
+                return QColor('#DDF7E8' if value >= 0.8 else '#FFF2CC' if value >= 0.6 else '#FFE1E5')
+            if role == Qt.ItemDataRole.ForegroundRole:
+                return QColor('#182236')
 
 
 class AdvancedTestingPage(StudioPage):
@@ -1219,7 +1239,7 @@ class AdvancedTestingPage(StudioPage):
         self._target = ''
         refresh = QPushButton('Перечитать')
         refresh.setObjectName('secondaryButton')
-        refresh.clicked.connect(self.refresh)
+        refresh.clicked.connect(self._rescan)
         self.add_header(
             'Тестирование',
             'Модель × равномерно выбранные сцены → predict_scene.py → метрики и 3D.',
@@ -1279,12 +1299,21 @@ class AdvancedTestingPage(StudioPage):
         details_layout.addWidget(self.metrics)
         self.confusion = _metric_table(2, 2)
         details_layout.addWidget(self.confusion)
-        self.scene_table = _metric_table()
+        self.scene_table = QTableView()
+        self.scene_model = ResultSceneModel(self)
+        self.scene_table.setModel(self.scene_model)
+        self.result_scene.setModel(self.scene_model)
+        self.scene_table.setShowGrid(False)
+        self.scene_table.setWordWrap(False)
+        self.scene_table.verticalHeader().hide()
+        self.scene_table.verticalHeader().setDefaultSectionSize(32)
+        self.scene_table.horizontalHeader().setResizeContentsPrecision(24)
+        self.scene_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         self.scene_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.scene_table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.scene_table.horizontalHeader().setMinimumSectionSize(64)
-        self.scene_table.currentCellChanged.connect(
-            lambda row, *_: self.result_scene.setCurrentIndex(row) if row >= 0 else None
+        self.scene_table.selectionModel().currentRowChanged.connect(
+            lambda index, _: self.result_scene.setCurrentIndex(index.row()) if index.isValid() else None
         )
         details_layout.addWidget(self.scene_table, 1)
         body.addWidget(details, 1)
@@ -1315,39 +1344,82 @@ class AdvancedTestingPage(StudioPage):
         preview_layout.addWidget(self.legend)
         body.addWidget(preview, 1)
         self.root.addLayout(body, 1)
+        self._snapshot = None
+        self._wanted_model = None
+        self._new_report = None
+        self._report = LatestRead(self)
+        self._report.ready.connect(self._display_report)
+        self._report.failed.connect(self._read_error)
+        self._preview = LatestRead(self)
+        self._preview.ready.connect(self._display_cloud)
+        self._preview.failed.connect(self._read_error)
+        context.index.changed.connect(self._display_index)
+        context.index.failed.connect(self._read_error)
         self.refresh()
 
-    def refresh(self) -> None:
-        root = self.context.project_root
-        self.models = []
-        self.datasets = []
-        self.result_paths = []
+    def _read_error(self, message):
+        self.legend.setText(escape(message))
+
+    def _rescan(self):
+        self.context.index.refresh(force=True)
+
+    def refresh(self):
+        self.context.index.refresh()
+        self._display_index()
+
+    def choose_model(self, path):
+        index = self.model_combo.findData(path)
+        if index < 0:
+            self._wanted_model = path
+            self._rescan()
+        else:
+            self._wanted_model = None
+            self.model_combo.setCurrentIndex(index)
+
+    def _display_index(self):
+        snapshot = self.context.index.snapshot
+        if self._snapshot is snapshot and not self._wanted_model:
+            return
+        previous = self._snapshot
+        self._snapshot = snapshot
+        root = snapshot.root
+        if previous is not None and root != previous.root:
+            self._wanted_model = None
+            self._new_report = None
+        previous_result = self._new_report or self.current_result_path
         previous_count = self.scene_count.value()
         previous_model = self.model_combo.currentData()
         previous_dataset = self.dataset_combo.currentData()
-        self._reset_result()
         self.model_combo.clear()
         self.dataset_combo.clear()
-        self.result_list.clear()
-        if root is None:
-            return
-        self.models = [item for item in scan_artifacts(root) if item.category == 'Модели']
+        self.models = list(snapshot.models)
         for item in self.models:
-            self.model_combo.addItem(f'{item.run_name} · {item.path.name}', str(item.path))
+            self.model_combo.addItem(f'{item.run_name} · {item.relative_path or item.path.name}', str(item.path))
         for name, title in TARGET_TITLES.items():
             path = BASE_DIR / 'assets' / 'fusion' / name / 'best_model.pt'
             if path.is_file():
                 self.model_combo.addItem(f'{title} · встроенная', str(path))
         self.model_combo.setCurrentIndex(max(0, self.model_combo.findData(previous_model)))
-        self.datasets = self.context.datasets()
+        if self._wanted_model:
+            index = self.model_combo.findData(self._wanted_model)
+            if index >= 0:
+                self.model_combo.setCurrentIndex(index)
+                self._wanted_model = None
+            elif not self.context.index.busy:
+                self.model_combo.setCurrentIndex(-1)
+                self._wanted_model = None
+                self.legend.setText('Модель недоступна. Обновите список артефактов.')
+        self.datasets = list(snapshot.datasets)
         for dataset in self.datasets:
             self.dataset_combo.addItem(f'{dataset.path.name} · {len(dataset.scenes)} сцен', str(dataset.path))
         self.dataset_combo.setCurrentIndex(max(0, self.dataset_combo.findData(previous_dataset)))
-        tests = root / 'tests'
-        if tests.is_dir():
-            self.result_paths.extend(tests.rglob('scenes__*.json'))
-        self.result_paths.extend((root / 'runs').glob('*/pred/scenes__*.json'))
-        self.result_paths.sort(key=lambda path: path.stat().st_mtime_ns, reverse=True)
+        self.update_scene_limit()
+        self.scene_count.setValue(previous_count)
+        if previous and previous.root == root and previous.reports == snapshot.reports and previous.datasets == snapshot.datasets:
+            return
+        self._reset_result()
+        self.result_list.clear()
+        self.result_paths = [path for path, _ in snapshot.reports]
         for path in self.result_paths:
             item = QListWidgetItem(
                 f'{path.parent.parent.name if path.parent.name == "pred" else path.parent.name} · '
@@ -1355,10 +1427,10 @@ class AdvancedTestingPage(StudioPage):
             )
             item.setToolTip(str(path.relative_to(root)))
             self.result_list.addItem(item)
-        self.update_scene_limit()
-        self.scene_count.setValue(previous_count)
         if self.result_paths:
-            self.result_list.setCurrentRow(0)
+            row = self.result_paths.index(previous_result) if previous_result in self.result_paths else 0
+            self._new_report = None
+            self.result_list.setCurrentRow(row)
 
     def update_scene_limit(self) -> None:
         index = self.dataset_combo.currentIndex()
@@ -1385,7 +1457,7 @@ class AdvancedTestingPage(StudioPage):
         except OSError as error:
             QMessageBox.warning(self, 'Не удалось скопировать', str(error))
             return
-        self.refresh()
+        self.choose_model(str(target))
 
     def run_test(self) -> None:
         root = self.context.project_root
@@ -1415,10 +1487,15 @@ class AdvancedTestingPage(StudioPage):
             '--scene-list', str(manifest), '--out-dir', str(output), '--tag', tag,
         ]
         process = self.context.processes.create(f'test:{checkpoint.stem}', str(python), arguments, root)
-        process.finished.connect(lambda _code: self.refresh())
+        process.finished.connect(lambda code: self._select_new_report(output, tag, code))
         process.start()
 
+    def _select_new_report(self, output, tag, code):
+        if not code and self.context.project_root and output.is_relative_to(self.context.project_root):
+            self._new_report = output / f'scenes__{tag}.json'
+
     def _reset_cloud(self) -> None:
+        self._preview.cancel()
         self._cloud = None
         self._prediction = None
         self._preview_error = ''
@@ -1428,11 +1505,11 @@ class AdvancedTestingPage(StudioPage):
             button.setEnabled(False)
 
     def _reset_result(self) -> None:
+        self._report.cancel()
         self._reset_cloud()
         self.current_result = {}
         self.current_result_path = None
-        self.result_scene.clear()
-        self.scene_table.setRowCount(0)
+        self.scene_model.replace([])
         self.confusion.clearContents()
         self.metrics.setText('Результатов пока нет.')
         self.overall_metrics.setText('Итоговые метрики появятся после тестирования.')
@@ -1442,8 +1519,11 @@ class AdvancedTestingPage(StudioPage):
         if not 0 <= row < len(self.result_paths):
             return
         path = self.result_paths[row]
-        result_data = _read_json(path)
         self.current_result_path = path
+        self.overall_metrics.setText('Чтение отчёта…')
+        self._report.start(_read_json, path)
+
+    def _display_report(self, result_data):
         self.current_result = result_data
         self._target = (
             str(result_data.get('model', {}).get('target', ''))
@@ -1457,45 +1537,9 @@ class AdvancedTestingPage(StudioPage):
         )
         scenes = [scene for scene in scenes if isinstance(scene, dict)]
         self.result_scene.blockSignals(True)
-        self.result_scene.clear()
-        for scene in scenes:
-            if isinstance(scene, dict):
-                self.result_scene.addItem(str(scene.get('scene', 'Сцена')), scene)
+        self.scene_model.replace(scenes)
+        self.result_scene.setCurrentIndex(0 if scenes else -1)
         self.result_scene.blockSignals(False)
-        columns = ['scene', 'iou', 'f1', 'precision', 'recall', 'errors', 'not_covered']
-        headers = ['Сцена', 'IoU', 'F1', 'Precision', 'Recall', 'FP + FN', 'Не покрыто']
-        self.scene_table.setColumnCount(len(columns))
-        self.scene_table.setHorizontalHeaderLabels(headers)
-        self.scene_table.setRowCount(len(scenes))
-        for row_index, scene in enumerate(scenes):
-            if not isinstance(scene, dict):
-                continue
-            for column, key in enumerate(columns):
-                if key == 'errors':
-                    matrix = scene.get('confusion')
-                    try:
-                        cell_value = int(matrix[0][1]) + int(matrix[1][0])
-                    except (IndexError, TypeError, ValueError):
-                        cell_value = ''
-                else:
-                    cell_value = scene.get(key, '')
-                text = (
-                    f'{cell_value:.4f}'
-                    if isinstance(cell_value, float)
-                    else str(cell_value)
-                )
-                item = _metric_item(text)
-                if key == 'iou' and isinstance(cell_value, (int, float)):
-                    color = '#DDF7E8' if cell_value >= 0.8 else '#FFF2CC' if cell_value >= 0.6 else '#FFE1E5'
-                    item.setBackground(QBrush(QColor(color)))
-                self.scene_table.setItem(row_index, column, item)
-        self.scene_table.horizontalHeader().setSectionResizeMode(
-            0, QHeaderView.ResizeMode.ResizeToContents
-        )
-        for column in range(1, len(columns)):
-            self.scene_table.horizontalHeader().setSectionResizeMode(
-                column, QHeaderView.ResizeMode.ResizeToContents
-            )
         if scenes:
             best = max((scene for scene in scenes if isinstance(scene, dict)), key=lambda item: float(item.get('f1', -1)), default={})
             aggregate = self._aggregate_metrics(scenes)
@@ -1535,7 +1579,7 @@ class AdvancedTestingPage(StudioPage):
         scene = self.result_scene.itemData(index)
         if not isinstance(scene, dict):
             return
-        if self.scene_table.currentRow() != index:
+        if self.scene_table.currentIndex().row() != index:
             self.scene_table.selectRow(index)
         self.confusion.clearContents()
         confusion = scene.get('confusion')
@@ -1568,15 +1612,16 @@ class AdvancedTestingPage(StudioPage):
         )
         self._load_result_cloud(scene)
 
-    def _resolve_scene(self, scene: dict[str, Any]) -> Path:
+    @staticmethod
+    def _resolve_scene(scene, root, datasets) -> Path:
         original = str(scene.get('path') or '')
         path = Path(original)
-        if not path.is_absolute() and self.context.project_root:
-            path = self.context.project_root / path
+        if not path.is_absolute() and root:
+            path = root / path
         if original and path.is_file():
             return path
         name = PureWindowsPath(str(scene.get('scene') or original)).name
-        candidates = [s.path for d in self.datasets for s in d.scenes if s.path.name == name]
+        candidates = [s.path for d in datasets for s in d.scenes if s.path.name == name]
         if len(candidates) > 1:
             raise ValueError(f'Несколько сцен {name}. Оставьте нужную папку или повторите тест.')
         if not candidates:
@@ -1587,22 +1632,22 @@ class AdvancedTestingPage(StudioPage):
         self._reset_cloud()
         if self.current_result_path is None:
             return
-        try:
-            scene_path = self._resolve_scene(scene)
-            if scene.get('sha256'):
-                with scene_path.open('rb') as stream:
-                    if hashlib.file_digest(stream, 'sha256').hexdigest() != scene['sha256']:
-                        raise ValueError('Содержимое сцены изменилось. Повторите тест.')
-            cloud = load_point_cloud(scene_path, max_points=250_000)
-            if scene.get('points') is not None and int(scene['points']) != cloud.source_count:
-                raise ValueError('Число точек отличается от отчёта. Повторите тест.')
-        except (OSError, EOFError, TypeError, ValueError) as error:
-            self.legend.setText(escape(str(error)))
-            return
-        self._cloud = cloud
-        self.mode_buttons['classes'].setEnabled(True)
-        tag = self.current_result_path.stem.removeprefix('scenes__')
-        prediction = self.current_result_path.parent / f'{scene_path.stem}__{tag}.npy'
+        self.legend.setText('Загрузка сцены и проверка прогноза…')
+        self._preview.start(self._read_cloud, scene, self.current_result_path,
+                            self.context.project_root, self.datasets)
+
+    @staticmethod
+    def _read_cloud(scene, report, root, datasets):
+        scene_path = AdvancedTestingPage._resolve_scene(scene, root, datasets)
+        if scene.get('sha256'):
+            with scene_path.open('rb') as stream:
+                if hashlib.file_digest(stream, 'sha256').hexdigest() != scene['sha256']:
+                    raise ValueError('Содержимое сцены изменилось. Повторите тест.')
+        cloud = load_point_cloud(scene_path, max_points=250_000)
+        if scene.get('points') is not None and int(scene['points']) != cloud.source_count:
+            raise ValueError('Число точек отличается от отчёта. Повторите тест.')
+        tag = report.stem.removeprefix('scenes__')
+        prediction = report.parent / f'{scene_path.stem}__{tag}.npy'
         try:
             if not prediction.is_file():
                 raise ValueError(f'Нет прогноза {prediction.name}. Повторите тест.')
@@ -1612,11 +1657,16 @@ class AdvancedTestingPage(StudioPage):
             if not np.isin(raw, [0, 1, 255]).all():
                 raise ValueError('Ожидается бинарный прогноз с кодами 0, 1 и 255.')
             indices = np.linspace(0, len(raw) - 1, cloud.rendered_count, dtype=np.int64)
-            self._prediction = np.asarray(raw[indices], dtype=np.uint8)
+            return cloud, np.asarray(raw[indices], dtype=np.uint8), ''
+        except (OSError, EOFError, TypeError, ValueError, AttributeError) as error:
+            return cloud, None, escape(str(error))
+
+    def _display_cloud(self, result):
+        self._cloud, self._prediction, self._preview_error = result
+        self.mode_buttons['classes'].setEnabled(True)
+        if self._prediction is not None:
             self.mode_buttons['prediction'].setEnabled(True)
             self.mode_buttons['errors'].setEnabled(self._target in TARGET_CLASS_IDS)
-        except (OSError, EOFError, TypeError, ValueError, AttributeError) as error:
-            self._preview_error = escape(str(error))
         mode = next((key for key, button in self.mode_buttons.items()
                      if button.isChecked() and button.isEnabled()), 'classes')
         self.set_visual_mode(mode)
@@ -1678,139 +1728,6 @@ class AdvancedTestingPage(StudioPage):
             if color is not None:
                 self.canvas.set_class_color(normalized, QColor(color))
         self.legend.setText(legend + (f"<br>{self._preview_error}" if self._preview_error else ""))
-
-
-class AdvancedArtifactsPage(StudioPage):
-    """Документы, модели и логи без дублирования аналитики прогонов."""
-
-    def __init__(self, context, parent: QWidget | None = None) -> None:
-        super().__init__(context, parent)
-        self.artifacts: list[ArtifactInfo] = []
-        refresh = QPushButton('Перечитать')
-        refresh.setObjectName('secondaryButton')
-        refresh.clicked.connect(self.refresh)
-        self.add_header('Артефакты', 'Только файлы на диске: Markdown, модели .pt и логи.', [refresh])
-        body = QHBoxLayout()
-        body.setSpacing(12)
-        left, left_layout = panel()
-        left.setMinimumWidth(360)
-        left.setMaximumWidth(470)
-        self.category = QComboBox()
-        self.category.addItems(('Все', 'Документы', 'Модели', 'Логи'))
-        self.category.currentTextChanged.connect(self.populate)
-        left_layout.addWidget(self.category)
-        self.list = QListWidget()
-        self.list.currentRowChanged.connect(self.select_artifact)
-        left_layout.addWidget(self.list, 1)
-        buttons = QHBoxLayout()
-        open_button = QPushButton('Открыть файл')
-        open_button.setObjectName('secondaryButton')
-        open_button.clicked.connect(self.open_file)
-        copy = QPushButton('Копировать')
-        copy.setObjectName('secondaryButton')
-        copy.clicked.connect(self.copy_artifact)
-        self.test_button = QPushButton('Тестировать')
-        self.test_button.setObjectName('primaryButton')
-        self.test_button.clicked.connect(self.test_model)
-        buttons.addWidget(open_button)
-        buttons.addWidget(copy)
-        buttons.addWidget(self.test_button)
-        left_layout.addLayout(buttons)
-        body.addWidget(left)
-        right, right_layout = panel()
-        self.heading = title_label('Предпросмотр')
-        right_layout.addWidget(self.heading)
-        self.artifact_meta = QLabel('')
-        self.artifact_meta.setObjectName('mutedText')
-        self.artifact_meta.setWordWrap(True)
-        right_layout.addWidget(self.artifact_meta)
-        self.preview_stack = QStackedWidget()
-        self.markdown = QTextBrowser()
-        self.markdown.setObjectName('artifactMarkdown')
-        self.markdown.setOpenExternalLinks(True)
-        self.plain = QPlainTextEdit()
-        self.plain.setReadOnly(True)
-        self.plain.setObjectName('artifactPreview')
-        self.preview_stack.addWidget(self.markdown)
-        self.preview_stack.addWidget(self.plain)
-        right_layout.addWidget(self.preview_stack, 1)
-        body.addWidget(right, 1)
-        self.root.addLayout(body, 1)
-        self.refresh()
-
-    def visible(self) -> list[ArtifactInfo]:
-        category = self.category.currentText()
-        return [item for item in self.artifacts if category == 'Все' or item.category == category]
-
-    def refresh(self) -> None:
-        self.artifacts = scan_artifacts(self.context.project_root) if self.context.project_root else []
-        self.populate()
-
-    def populate(self) -> None:
-        self.list.clear()
-        for artifact in self.visible():
-            item = QListWidgetItem(artifact.path.name)
-            item.setToolTip(
-                f'{artifact.category} · {artifact.run_name or "Без прогона"}\n{artifact.path}'
-            )
-            self.list.addItem(item)
-        if self.list.count():
-            self.list.setCurrentRow(0)
-        else:
-            self.heading.setText('Артефакты не найдены')
-            self.plain.setPlainText('Файлы появятся после обучения или тестирования.')
-            self.preview_stack.setCurrentWidget(self.plain)
-
-    def selected(self) -> ArtifactInfo | None:
-        row = self.list.currentRow()
-        values = self.visible()
-        return values[row] if 0 <= row < len(values) else None
-
-    def select_artifact(self, _row: int) -> None:
-        artifact = self.selected()
-        if artifact is None:
-            return
-        self.heading.setText(artifact.path.name)
-        self.artifact_meta.setText(
-            f'{artifact.category} · Прогон: {artifact.run_name or "—"} · {artifact.path.parent}'
-        )
-        self.test_button.setEnabled(artifact.category == 'Модели')
-        if artifact.category == 'Документы':
-            self.markdown.setMarkdown(read_text_preview(artifact.path))
-            self.preview_stack.setCurrentWidget(self.markdown)
-        elif artifact.category == 'Логи':
-            self.plain.setPlainText(read_text_preview(artifact.path))
-            self.preview_stack.setCurrentWidget(self.plain)
-        else:
-            try:
-                size = human_bytes(artifact.path.stat().st_size)
-            except OSError:
-                size = 'недоступен'
-            self.plain.setPlainText(
-                f'Модель PyTorch\n\nПуть: {artifact.path}\nРазмер: {size}\n'
-                f'Прогон: {artifact.run_name or "—"}'
-            )
-            self.preview_stack.setCurrentWidget(self.plain)
-
-    def open_file(self) -> None:
-        artifact = self.selected()
-        if artifact is not None:
-            from PySide6.QtCore import QUrl
-            from PySide6.QtGui import QDesktopServices
-
-            QDesktopServices.openUrl(QUrl.fromLocalFile(str(artifact.path)))
-
-    def copy_artifact(self) -> None:
-        artifact = self.selected()
-        if artifact is None:
-            return
-        text = read_text_preview(artifact.path) if artifact.category != 'Модели' else str(artifact.path)
-        QApplication.clipboard().setText(text)
-
-    def test_model(self) -> None:
-        artifact = self.selected()
-        if artifact is not None and artifact.category == 'Модели':
-            TestModelDialog(self.context, checkpoint=artifact.path, parent=self).exec()
 
 
 ADVANCED_STUDIO_PAGES = {

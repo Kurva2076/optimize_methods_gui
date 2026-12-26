@@ -1,9 +1,21 @@
 from typing import Any
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication, QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QApplication,
+    QComboBox,
+    QFrame,
+    QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
 
 from popups.base import BasePopup
+from resources import image_path
+from studio_widgets import tinted_icon
 
 
 class PreprocessingInfoPopup(BasePopup):
@@ -15,8 +27,11 @@ class PreprocessingInfoPopup(BasePopup):
         self,
         files_info: list[dict[str, Any]],
         parent: QWidget | None = None,
+        *,
+        selected: str = '',
     ) -> None:
         self.files_info = files_info
+        self._selected = selected
         super().__init__(
             title="Дополнительная информация",
             subtitle="Статистика загрузки и результаты применения фильтров",
@@ -25,13 +40,18 @@ class PreprocessingInfoPopup(BasePopup):
         self._apply_popup_styles()
 
     def build_body(self, layout: QVBoxLayout) -> None:
-        for index, file_info in enumerate(self.files_info):
-            if index:
-                separator = QFrame()
-                separator.setObjectName("popupSeparator")
-                separator.setFixedHeight(1)
-                layout.addWidget(separator)
-            self._add_file_info(layout, file_info)
+        # Для большой папки создаём одну карточку, а не десятки тысяч виджетов.
+        if len(self.files_info) > 1:
+            self.selector = QComboBox()
+            self.selector.addItems([str(item['file_name']) for item in self.files_info])
+            self.selector.setCurrentText(self._selected)
+            self.selector.currentIndexChanged.connect(self._display_file)
+            layout.addWidget(self.selector)
+            self.details = QVBoxLayout()
+            layout.addLayout(self.details)
+            self._display_file(self.selector.currentIndex())
+        elif self.files_info:
+            self._add_file_info(layout, self.files_info[0])
 
         if not self.files_info:
             empty = QLabel("Нет данных о предобработке файлов.")
@@ -39,6 +59,19 @@ class PreprocessingInfoPopup(BasePopup):
             layout.addWidget(empty)
 
         layout.addStretch(1)
+
+    def _display_file(self, index: int) -> None:
+        if self.details.count():
+            previous = self.details.takeAt(0).widget()
+            previous.hide()
+            previous.deleteLater()
+        panel = QWidget()
+        content = QVBoxLayout(panel)
+        content.setContentsMargins(0, 0, 0, 0)
+        content.setSpacing(14)
+        self._add_file_info(content, self.files_info[index])
+        self.details.addWidget(panel)
+        self.scroll.verticalScrollBar().setValue(0)
 
     def build_footer(self, layout: QHBoxLayout) -> None:
         layout.addStretch(1)
@@ -51,6 +84,7 @@ class PreprocessingInfoPopup(BasePopup):
     def _add_file_info(self, layout: QVBoxLayout, data: dict[str, Any]) -> None:
         file_name = QLabel(str(data.get("file_name", "Файл без названия")))
         file_name.setObjectName("infoFileName")
+        file_name.setTextFormat(Qt.TextFormat.PlainText)
         layout.addWidget(file_name)
 
         summary = QFrame()
@@ -71,14 +105,12 @@ class PreprocessingInfoPopup(BasePopup):
         )
         self._add_metric(summary_layout, 1, 0, "Диапазон координат", range_text or "—", span=2)
 
-        self._add_metric(
-            summary_layout, 2, 0, "Шаг облака до фильтров",
-            f'{data.get("point_cloud_step_before_downsampling", 0):.3f} м',
-        )
-        self._add_metric(
-            summary_layout, 2, 1, "Шаг облака после фильтров",
-            f'{data.get("point_cloud_step_after_downsampling", 0):.3f} м',
-        )
+        for column, (key, title) in enumerate((
+            ("point_cloud_step_before_downsampling", "Шаг облака до фильтров"),
+            ("point_cloud_step_after_downsampling", "Шаг облака после фильтров"),
+        )):
+            step = data.get(key)
+            self._add_metric(summary_layout, 2, column, title, f"{step:.3f} м" if step is not None else "—")
         summary_layout.setColumnStretch(1, 1)
         layout.addWidget(summary)
 
@@ -177,18 +209,18 @@ class PreprocessingInfoPopup(BasePopup):
         descriptions = (
             (
                 "HAG (Height Above Ground)",
-                "фильтр по высоте точек относительно поверхности земли. "
-                "Помогает выявлять точки ниже рельефа и аномально высокие выбросы.",
+                ("фильтр по высоте точек относительно поверхности земли. "
+                "Помогает выявлять точки ниже рельефа и аномально высокие выбросы."),
             ),
             (
                 "column_gap",
-                "Поиск вертикальных разрывов в колонках XY. "
-                "Удаляет небольшие изолированные сегменты точек, отделённые от основной массы по высоте.",
+                ("Поиск вертикальных разрывов в колонках XY. "
+                "Удаляет небольшие изолированные сегменты точек, отделённые от основной массы по высоте."),
             ),
             (
                 "clusters",
-                "Поиск небольших изолированных групп точек («островов»). "
-                "Удаляет отдельные кластеры шума, не связанные с основным облаком.",
+                ("Поиск небольших изолированных групп точек («островов»). "
+                "Удаляет отдельные кластеры шума, не связанные с основным облаком."),
             ),
         )
         for term, description in descriptions:
@@ -225,6 +257,15 @@ class PreprocessingInfoPopup(BasePopup):
 
     def _apply_popup_styles(self) -> None:
         self.setStyleSheet(self.styleSheet() + """
+            QComboBox { padding-right: 28px; }
+            QComboBox::drop-down {
+                subcontrol-origin: padding;
+                subcontrol-position: top right;
+                border: none;
+                background: transparent;
+                width: 28px;
+            }
+            QComboBox::down-arrow { image: url("pcicons:expand.svg"); width: 15px; height: 15px; }
             QLabel#infoFileName { color: #171717; font-size: 16px; font-weight: 700; }
             QFrame#infoSummaryCard, QFrame#infoFiltersCard {
                 background: #F8FAFC; border: 1px solid #E7EBF0; border-radius: 10px;
@@ -258,7 +299,14 @@ class PreprocessingInfoPopup(BasePopup):
         """)
         application = QApplication.instance()
         if application is not None and application.property('studioTheme') == 'dark':
+            self.close_button.setIcon(tinted_icon(image_path('close.svg'), '#D8E2F0'))
             self.setStyleSheet(self.styleSheet() + """
+                QComboBox::down-arrow { image: url("pcicons:expand-dark.svg"); }
+                QComboBox, QComboBox QAbstractItemView {
+                    color: #E6EDF7;
+                    background: #0F192A;
+                    border-color: #344762;
+                }
                 QLabel#popupTitle, QLabel#infoFileName, QLabel#infoMetricValue,
                 QLabel#infoSectionTitle, QLabel#infoFilterName, QLabel#infoRemoved,
                 QLabel#infoHelpTitle {

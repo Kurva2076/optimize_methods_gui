@@ -107,7 +107,7 @@ QProgressBar#resourceBar, QProgressBar#sceneSizeBar {
     background: #263752;
 }
 QFrame#studioCard QListWidget, QListWidget#datasetList, QListWidget#runList,
-QFrame#studioCard QTableWidget, QTableWidget#metricsTable,
+QFrame#studioCard QTableView, QTableWidget#metricsTable,
 QPlainTextEdit#jsonPreview, QPlainTextEdit#artifactPreview,
 QPlainTextEdit#commandPreview,
 QFrame#studioCard QLineEdit, QFrame#studioCard QComboBox,
@@ -121,18 +121,18 @@ QTextBrowser#artifactMarkdown {
     selection-background-color: #244A87;
     selection-color: #FFFFFF;
 }
-QFrame#studioCard QTableWidget::item, QTableWidget#metricsTable::item {
+QFrame#studioCard QTableView::item, QTableWidget#metricsTable::item {
     background: #0F192A;
     color: #D8E2F0;
     border-bottom-color: #24344D;
 }
-QFrame#studioCard QTableWidget::item:selected,
+QFrame#studioCard QTableView::item:selected,
 QListWidget#datasetList::item:selected, QListWidget#runList::item:selected,
 QFrame#studioCard QListWidget::item:selected {
     background: #18325F;
     color: #73A2FF;
 }
-QHeaderView::section, QFrame#studioCard QTableWidget QHeaderView::section,
+QHeaderView::section, QFrame#studioCard QTableView QHeaderView::section,
 QTableWidget#metricsTable QHeaderView::section {
     background: #162238;
     color: #AEBBD0;
@@ -183,7 +183,7 @@ QFrame#studioCard QScrollBar::handle:horizontal, QFrame#studioCard QScrollBar::h
     background: #526B8D;
 }
 QFrame#studioCard QScrollBar::handle:hover { background: #8098B8; }
-QFrame#studioCard QTableWidget QHeaderView::section:vertical {
+QFrame#studioCard QTableView QHeaderView::section:vertical {
     border-right-color: #2C3E59;
 }
 QFrame#studioCard QComboBox QAbstractItemView {

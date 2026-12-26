@@ -2,15 +2,14 @@
 
 from __future__ import annotations
 
+import itertools
 import json
-import math
 import os
 import re
 import shlex
 import subprocess
 import time
 from pathlib import Path
-from typing import Any
 
 from PySide6.QtCore import QProcessEnvironment, QTimer, Signal
 from PySide6.QtWidgets import (
@@ -34,20 +33,26 @@ from PySide6.QtWidgets import (
 
 from resources import BASE_DIR
 from studio_context import StudioContext
+from studio_data import RunInfo
+from studio_hyperparams import (
+    FIXED_PARAM_DEFAULTS,
+    HyperparameterEditor,
+    best_configuration,
+    validate_fixed_params,
+)
+
+__all__ = [
+    'FIXED_PARAM_DEFAULTS', 'LaunchDialog', 'PathField', 'TestModelDialog',
+    'format_command', 'launch_compatibility_differences', 'parse_extra_arguments',
+    'validate_fixed_params', 'write_json_exclusive',
+]
 
 TARGETS = ('ground', 'vegetation', 'noise', 'building', 'water')
 RUN_ALL_TASKS = ('2', '3', '4', '5', '6', '7', 'final')
-FIXED_PARAM_DEFAULTS: dict[str, Any] = {
-    'lr': 0.001,
-    'weight_decay': 0.0001,
-    'dropout': 0.2,
-    'batch_size': 2,
-    'n_sa_layers': 3,
-    'n_points_l0': 2048,
-    'radius_l0': 0.1,
-    'nsample': 32,
-    'use_MSG': False,
-}
+EXISTING_STUDY = (
+    'Папка прогона уже существует. Optuna применяет свою конфигурацию только '
+    'в начале нового исследования. Выберите новое имя или отключите «Свою конфигурацию».'
+)
 STRUCTURED_FLAGS = {
     '--data-dir',
     '--output-dir',
@@ -108,45 +113,6 @@ def parse_extra_arguments(value: str) -> list[str]:
     return arguments
 
 
-def validate_fixed_params(value: object) -> dict[str, Any]:
-    """Проверить ручные параметры по реальному SPACE_VERSION=7."""
-    if not isinstance(value, dict):
-        raise TypeError('конфигурация должна быть JSON-объектом')
-    missing = set(FIXED_PARAM_DEFAULTS) - set(value)
-    extra = set(value) - set(FIXED_PARAM_DEFAULTS)
-    if missing or extra:
-        parts = []
-        if missing:
-            parts.append('нет: ' + ', '.join(sorted(missing)))
-        if extra:
-            parts.append('лишние: ' + ', '.join(sorted(extra)))
-        raise ValueError('неверный набор fixed-params (' + '; '.join(parts) + ')')
-
-    result = dict(value)
-    ranges = {
-        'lr': (1e-4, 1e-2),
-        'weight_decay': (1e-5, 1e-1),
-        'dropout': (0.0, 0.5),
-        'batch_size': (2, 4),
-        'n_sa_layers': (2, 4),
-        'n_points_l0': (1024, 4096),
-        'radius_l0': (0.05, 0.5),
-        'nsample': (16, 64),
-    }
-    integer_keys = {'batch_size', 'n_sa_layers', 'n_points_l0', 'nsample'}
-    for key, (minimum, maximum) in ranges.items():
-        raw = result[key]
-        if isinstance(raw, bool) or not isinstance(raw, int | float):
-            raise TypeError(f'{key}: ожидается число')
-        if key in integer_keys and not isinstance(raw, int):
-            raise TypeError(f'{key}: ожидается целое число')
-        if not math.isfinite(float(raw)) or not minimum <= raw <= maximum:
-            raise ValueError(f'{key}: значение должно быть от {minimum:g} до {maximum:g}')
-    if not isinstance(result['use_MSG'], bool):
-        raise TypeError('use_MSG: ожидается true или false')
-    return result
-
-
 def write_json_exclusive(path: Path, value: object) -> None:
     """Записать JSON атомарно и не перезаписывать чужую конфигурацию."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -164,7 +130,9 @@ def write_json_exclusive(path: Path, value: object) -> None:
         temporary.unlink(missing_ok=True)
 
 
-def launch_compatibility_differences(output: Path, expected: dict[str, object]) -> list[str]:
+def launch_compatibility_differences(
+    output: Path, expected: dict[str, object], project: Path | None = None,
+) -> list[str]:
     """Без Optuna проверить параметры продолжаемого study по split.json."""
     if not output.exists():
         return []
@@ -177,12 +145,17 @@ def launch_compatibility_differences(output: Path, expected: dict[str, object]) 
         stored = json.loads(split.read_text(encoding='utf-8'))
     except (OSError, json.JSONDecodeError) as error:
         return [f'не читается split.json: {error}']
+    if not isinstance(stored, dict):
+        return ['неверный формат split.json']
     differences = []
     for key, requested in expected.items():
         actual = stored.get(key)
         if key == 'data_dir' and isinstance(actual, str):
             try:
-                equal = Path(actual).expanduser().resolve() == Path(str(requested)).expanduser().resolve()
+                root = project or Path.cwd()
+                previous = root / Path(actual).expanduser()
+                current = root / Path(str(requested)).expanduser()
+                equal = previous.resolve() == current.resolve()
             except OSError:
                 equal = actual == requested
         else:
@@ -251,7 +224,8 @@ class LaunchDialog(QDialog):
         self.context = context
         self.setObjectName('launchDialog')
         self.setWindowTitle('Новый запуск ML Studio')
-        self.resize(820, 820)
+        available = self.screen().availableGeometry()
+        self.resize(820, min(820, available.height() - 52))
         self.setModal(True)
 
         root = QVBoxLayout(self)
@@ -311,11 +285,13 @@ class LaunchDialog(QDialog):
         self.device.addItem('Только CPU', 'cpu')
         self.device.addItem('CUDA (GPU 0)', 'cuda')
         self.amp = QCheckBox('Использовать fp16 на CUDA')
-        self.manual_params = QCheckBox('Своя конфигурация (--fixed-params)')
-        self.fixed_params = QPlainTextEdit(
-            json.dumps(FIXED_PARAM_DEFAULTS, ensure_ascii=False, indent=2)
-        )
-        self.fixed_params.setMaximumHeight(160)
+        self.manual_params = QCheckBox('Своя конфигурация')
+        self.fixed_params = HyperparameterEditor()
+        self.fixed_params.trials.setValue(self.trials.value())
+        self.fixed_params.trials.valueChanged.connect(self.trials.setValue)
+        self.trials.valueChanged.connect(self.fixed_params.trials.setValue)
+        self.fixed_params.strategy.currentIndexChanged.connect(self._update_command)
+        self.fixed_params.autofill.clicked.connect(self._autofill)
         self.extra_args = QLineEdit()
         self.extra_args.setPlaceholderText('--boundary-space xy --boundary-weight 1.5')
 
@@ -343,7 +319,7 @@ class LaunchDialog(QDialog):
         self.form.addRow('Устройство', self.device)
         self.form.addRow('', self.amp)
         self.form.addRow('', self.manual_params)
-        self.form.addRow('JSON fixed-params', self.fixed_params)
+        self.form.addRow(self.fixed_params)
         self.form.addRow('Доп. аргументы CLI', self.extra_args)
 
         for row in range(self.form.rowCount()):
@@ -352,7 +328,7 @@ class LaunchDialog(QDialog):
             if isinstance(label, QLabel):
                 label.setObjectName('launchFormLabel')
 
-        scroll = QScrollArea()
+        self.scroll = scroll = QScrollArea()
         scroll.setObjectName('launchFormScroll')
         scroll.viewport().setObjectName('launchFormViewport')
         scroll.setWidgetResizable(True)
@@ -365,7 +341,7 @@ class LaunchDialog(QDialog):
         self.command_preview = QPlainTextEdit()
         self.command_preview.setObjectName('commandPreview')
         self.command_preview.setReadOnly(True)
-        self.command_preview.setMaximumHeight(112)
+        self.command_preview.setMaximumHeight(72 if available.height() < 740 else 112)
         root.addWidget(command_label)
         root.addWidget(self.command_preview)
 
@@ -403,7 +379,6 @@ class LaunchDialog(QDialog):
             self.device,
             self.amp,
             self.manual_params,
-            self.fixed_params,
             self.extra_args,
         ):
             signal = getattr(widget, 'currentTextChanged', None)
@@ -422,6 +397,7 @@ class LaunchDialog(QDialog):
         self.features.currentTextChanged.connect(self._sync_run_name)
         self.mode.currentIndexChanged.connect(self._update_mode)
         self.manual_params.toggled.connect(self._update_mode)
+        self.manual_params.toggled.connect(self._reveal_parameters)
         self.equibatch.toggled.connect(self.target_fraction.setEnabled)
         self._update_mode()
         self._update_command()
@@ -455,31 +431,160 @@ class LaunchDialog(QDialog):
         single = self.mode_name() == 'single'
         for field in (self.target, self.features, self.run_name, self.manual_params):
             self.form.setRowVisible(field, single)
-        self.form.setRowVisible(self.fixed_params, single and self.manual_params.isChecked())
+        manual = single and self.manual_params.isChecked()
+        self.form.setRowVisible(self.fixed_params, manual)
+        self.form.setRowVisible(self.trials, not manual)
         for field in (self.tasks, self.final_dataset, self.final_epochs):
             self.form.setRowVisible(field, not single)
-        self.fixed_params.setVisible(single and self.manual_params.isChecked())
         self._update_command()
 
     def _sync_run_name(self) -> None:
         self.run_name.setText(f'{self.target.currentText()}_{self.features.currentText()}')
+        self.fixed_params.set_source('')
+
+    def trial_count(self) -> int:
+        if (
+            self.mode_name() == 'single' and self.manual_params.isChecked()
+            and self.fixed_params.strategy.currentData() == 'once'
+        ):
+            return 1
+        return self.trials.value()
+
+    def _reveal_parameters(self, checked: bool) -> None:
+        if checked:
+            QTimer.singleShot(0, self, self._scroll_to_parameters)
+
+    def _scroll_to_parameters(self) -> None:
+        if self.fixed_params.isVisible():
+            # На небольшом экране начинаем с заголовка блока.
+            bar = self.scroll.verticalScrollBar()
+            bar.setValue(self.fixed_params.y() - 10)
+
+    def _autofill(self) -> None:
+        target = self.target.currentText()
+        features = self.features.currentText()
+        best = best_configuration(self._project_path(self.runs_dir.text()), target, features)
+        if best is None:
+            self.fixed_params.set_source(
+                f'Нет подходящих прогонов для {target} · {features}. Поля оставлены без изменений.'
+            )
+            return
+        score, name, params = best
+        self.fixed_params.set_parameters(params, f'Параметры из «{name}» · F1 {score:.4f}')
+
+    def _unused_name(self) -> str:
+        base = f'{self.target.currentText()}_{self.features.currentText()}_custom'
+        name = base
+        root = self._project_path(self.runs_dir.text())
+        suffix = 1
+        while (root / name).exists() or (root / '.gui_configs' / f'{name}.fixed-params.json').exists():
+            suffix += 1
+            name = f'{base}_{suffix}'
+        return name
+
+    def restore_run(self, run: RunInfo) -> None:
+        """Загрузить настройки обучения, оставив продолжение Optuna доступным."""
+        self.target.setCurrentText(run.target)
+        self.features.setCurrentText(run.features)
+        self.runs_dir.setText(str(run.path.parent))
+        self.run_name.setText(run.name)
+        data = run.best.get('launch')
+        data = run.best | data if isinstance(data, dict) else run.best
+        if isinstance(data.get('data_dir'), str) and data['data_dir']:
+            self.dataset.setText(str(self._project_path(data['data_dir'])))
+        for key in ('seed', 'epochs', 'patch_points', 'patches_per_scene', 'workers'):
+            if type(data.get(key)) is int and 0 <= data[key] <= 2**31 - 1:
+                getattr(self, key).setValue(data[key])
+        if isinstance(data.get('class_weight_power'), (int, float)):
+            self.class_weight_power.setValue(data['class_weight_power'])
+        if 'positive_fraction' in data:
+            fraction = data['positive_fraction']
+            self.equibatch.setChecked(isinstance(fraction, (int, float)))
+            if self.equibatch.isChecked():
+                self.target_fraction.setValue(fraction)
+        self.amp.setChecked(data.get('amp') is True)
+        loss = str(data.get('loss', 'ce'))
+        if match := re.search(r'focal\(gamma=(\d+(?:\.\d+)?)\)', loss):
+            self.focal_gamma.setValue(float(match[1]))
+            self.loss.setCurrentText('focal')
+            if lovasz := re.search(r'\+(\d+(?:\.\d+)?)\*lovasz', loss):
+                self.loss.setCurrentText('focal_lovasz')
+                self.lovasz_weight.setValue(float(lovasz[1]))
+        options = {
+            'boundary_fraction': '--boundary-patch-fraction',
+            'boundary_weight': '--boundary-weight',
+            'boundary_radius': '--boundary-radius',
+            'boundary_space': '--boundary-space',
+        }
+        self.extra_args.setText(format_command([
+            part for key, flag in options.items() if data.get(key) is not None
+            for part in (flag, str(data[key]))
+        ]))
+        if data.get('params'):
+            try:
+                self.fixed_params.set_parameters(data['params'], f'Параметры из «{run.name}»')
+            except (TypeError, ValueError) as error:
+                self.fixed_params.set_source(f'Не удалось восстановить параметры. {error}')
+
+    def restore_command(self, command: list[str]) -> None:
+        """Заполнить форму из запущенной команды Live, не выполняя её повторно."""
+        flags = {arg: val for arg, val in itertools.pairwise(command) if arg.startswith('--')}
+        for key in ('target', 'features', 'loss'):
+            if f'--{key}' in flags:
+                getattr(self, key).setCurrentText(flags[f'--{key}'])
+        if '--output-dir' in flags:
+            output = self._project_path(flags['--output-dir'])
+            self.run_name.setText(output.name)
+            self.runs_dir.setText(str(output.parent))
+        if '--data-dir' in flags:
+            self.dataset.setText(str(self._project_path(flags['--data-dir'])))
+        for key in ('seed', 'epochs', 'patch_points', 'patches_per_scene', 'workers', 'n_trials',
+                    'focal_gamma', 'lovasz_weight', 'class_weight_power', 'equibatch_positive_fraction'):
+            flag = '--' + key.replace('_', '-')
+            if flag in flags:
+                field = getattr(self, {'n_trials': 'trials', 'equibatch_positive_fraction': 'target_fraction'}.get(key, key))
+                try:
+                    field.setValue(type(field.value())(flags[flag]))
+                except (ValueError, OverflowError):
+                    continue
+        self.equibatch.setChecked('--equibatch' in command)
+        self.amp.setChecked('--amp' in command)
+        self.extra_args.setText(format_command([
+            part for flag, value in flags.items()
+            if flag in ('--boundary-patch-fraction', '--boundary-weight', '--boundary-radius', '--boundary-space')
+            for part in (flag, value)
+        ]))
+        if '--fixed-params' in flags:
+            path = self._project_path(flags['--fixed-params'])
+            try:
+                params = json.loads(path.read_text(encoding='utf-8-sig'))
+                self.fixed_params.set_parameters(params, f'Параметры из «{path.name}»')
+                self.fixed_params.strategy.setCurrentIndex(int(self.trials.value() > 1))
+                self.manual_params.setChecked(True)
+            except (OSError, TypeError, ValueError) as error:
+                self.fixed_params.set_source(f'Не удалось восстановить параметры. {error}')
 
     def _tasks(self) -> list[str]:
         return [value for value in self.tasks.text().split() if value]
 
+    def _project_path(self, text: str) -> Path:
+        # QProcess запускает обучение в каталоге проекта, который может отличаться
+        # от рабочего каталога GUI. JSON должен быть записан по тому же пути.
+        return (self.context.project_root or Path.cwd()) / Path(text).expanduser()
+
     def output_directory(self) -> Path:
-        return Path(self.runs_dir.text()).expanduser() / self.run_name.text().strip()
+        return self._project_path(self.runs_dir.text()) / self.run_name.text().strip()
 
     def fixed_params_path(self) -> Path:
         safe_name = self.run_name.text().strip() or 'run'
-        return Path(self.runs_dir.text()).expanduser() / '.gui_configs' / f'{safe_name}.fixed-params.json'
+        return self._project_path(self.runs_dir.text()) / '.gui_configs' / f'{safe_name}.fixed-params.json'
 
     def _training_arguments(self) -> list[str]:
         arguments = [
             '--seed',
             str(self.seed.value()),
             '--n-trials',
-            str(self.trials.value()),
+            str(self.trial_count()),
             '--epochs',
             str(self.epochs.value()),
             '--patch-points',
@@ -621,10 +726,10 @@ class LaunchDialog(QDialog):
         script = root / ('hpo_pointnet.py' if self.mode_name() == 'single' else 'run_all.py')
         if not script.is_file():
             return f'не найден скрипт: {script}'
-        dataset = Path(self.dataset.text()).expanduser()
+        dataset = self._project_path(self.dataset.text())
         if not dataset.is_dir():
             return f'не найдены данные для подбора: {dataset}'
-        runs = Path(self.runs_dir.text()).expanduser()
+        runs = self._project_path(self.runs_dir.text())
         if runs.exists() and not runs.is_dir():
             return f'путь прогонов не является папкой: {runs}'
         try:
@@ -641,20 +746,22 @@ class LaunchDialog(QDialog):
 
         if self.mode_name() == 'single':
             name = self.run_name.text().strip()
-            if not re.fullmatch(r'[A-Za-z0-9_.-]+', name):
+            if name in {'.', '..'} or not re.fullmatch(r'[A-Za-z0-9_.-]+', name):
                 return 'имя запуска может содержать только латиницу, цифры, ., _ и -'
+            if self.manual_params.isChecked():
+                try:
+                    self.fixed_params.parameters()
+                except (TypeError, ValueError) as error:
+                    return f'Гиперпараметры модели. {error}'
+                if self.output_directory().exists():
+                    return EXISTING_STUDY
             try:
                 expected = self._expected_compatibility()
             except (IndexError, ValueError) as compatibility_error:
                 return f'неверные аргументы обучения: {compatibility_error}'
-            differences = launch_compatibility_differences(self.output_directory(), expected)
+            differences = launch_compatibility_differences(self.output_directory(), expected, root)
             if differences:
                 return 'нельзя продолжить исследование:\n• ' + '\n• '.join(differences)
-            if self.manual_params.isChecked():
-                try:
-                    validate_fixed_params(json.loads(self.fixed_params.toPlainText()))
-                except (TypeError, ValueError, json.JSONDecodeError) as error:
-                    return f'ошибка fixed-params: {error}'
         else:
             tasks = self._tasks()
             invalid = [value for value in tasks if value not in RUN_ALL_TASKS]
@@ -665,7 +772,7 @@ class LaunchDialog(QDialog):
             if len(set(tasks)) != len(tasks):
                 return 'задачи не должны повторяться'
             if 'final' in tasks:
-                final_data = Path(self.final_dataset.text()).expanduser()
+                final_data = self._project_path(self.final_dataset.text())
                 if not final_data.is_dir():
                     return f'не найдены данные для финала: {final_data}'
                 conflicts = sorted(runs.glob('final_*')) + sorted(runs.glob('*.params.json')) if runs.is_dir() else []
@@ -704,7 +811,7 @@ class LaunchDialog(QDialog):
             if path.exists():
                 path = output / f'studio-continue-{time.strftime("%Y%m%d-%H%M%S")}.json'
         else:
-            path = Path(self.runs_dir.text()).expanduser() / '.studio_launches' / f'{time.strftime("%Y%m%d-%H%M%S")}.json'
+            path = self._project_path(self.runs_dir.text()) / '.studio_launches' / f'{time.strftime("%Y%m%d-%H%M%S")}.json'
         try:
             write_json_exclusive(path, payload)
         except (OSError, FileExistsError):
@@ -713,18 +820,24 @@ class LaunchDialog(QDialog):
     def _start(self) -> None:
         root = self.context.project_root
         error = self._validate()
+        if error == EXISTING_STUDY:
+            name = self._unused_name()
+            answer = QMessageBox.question(self, 'Нужен новый запуск', f'{error}\n\nЗадать имя «{name}»?')
+            if answer == QMessageBox.StandardButton.Yes:
+                self.run_name.setText(name)
+                self.scroll.ensureWidgetVisible(self.run_name)
+            return
         if root is None or error is not None:
             QMessageBox.warning(self, 'Запуск невозможен', error or 'Проект не выбран')
             return
-        runs = Path(self.runs_dir.text()).expanduser()
-        runs.mkdir(parents=True, exist_ok=True)
-        if self.mode_name() == 'single' and self.manual_params.isChecked():
-            try:
-                value = validate_fixed_params(json.loads(self.fixed_params.toPlainText()))
-                write_json_exclusive(self.fixed_params_path(), value)
-            except (OSError, TypeError, ValueError, json.JSONDecodeError) as fixed_error:
-                QMessageBox.warning(self, 'Не удалось записать fixed-params', str(fixed_error))
-                return
+        runs = self._project_path(self.runs_dir.text())
+        try:
+            runs.mkdir(parents=True, exist_ok=True)
+            if self.mode_name() == 'single' and self.manual_params.isChecked():
+                write_json_exclusive(self.fixed_params_path(), self.fixed_params.parameters())
+        except (OSError, TypeError, ValueError) as fixed_error:
+            QMessageBox.warning(self, 'Не удалось подготовить запуск', str(fixed_error))
+            return
         command = self.command()
         process_name = self.run_name.text().strip() if self.mode_name() == 'single' else 'Сценарий ' + ' '.join(self._tasks())
         process = self.context.processes.create(
@@ -735,7 +848,7 @@ class LaunchDialog(QDialog):
         )
         self._configure_environment(process)
         process.start()
-        QTimer.singleShot(1200, lambda: self._write_launch_metadata(command))
+        QTimer.singleShot(1200, self, lambda: self._write_launch_metadata(command))
         self.process_started.emit(process)
         self.accept()
 

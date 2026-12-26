@@ -1,112 +1,102 @@
-import json
+import hashlib
+import sqlite3
 import time
+from contextlib import closing
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
+from lib.pipeline import FileProcessingResult, _process_file
 from PySide6.QtCore import QObject, Signal, Slot
 
-from lib.pipeline import iter_process_directory
+# Меняем при смене алгоритма или параметров экспорта. Не переиспользуем результаты
+# другой версии, даже когда входной файл не менялся.
+_PIPELINE = '0a797a32-normal'
+
+
+def _digest(path: Path) -> bytes:
+    with path.open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').digest()
+
+
+def _process_xyz(source: Path, staging: Path) -> FileProcessingResult:
+    # Закреплённая версия lib принимает в публичном API только целый каталог
+    # (включая NPY). Нужен её же обработчик одного файла из выбранного списка.
+    result = _process_file(source, staging, verbose=False, debug=False)
+    if result.success:
+        # Файл становится виден загрузчику датасета только после полной записи.
+        temporary = result.output_path
+        destination = staging.parent / temporary.name
+        temporary.replace(destination)
+        result.output_path = destination
+    elif any(staging.iterdir()) or staging.name in (result.error or ''):
+        # lib превращает исключения np.save в текст. При сбое записи не продолжаем
+        # тратить время на следующие сцены и не заменяем предыдущий целый результат.
+        raise OSError(f'Ошибка записи {source.name}: {result.error}')
+    return result
 
 
 class OptimizationWorker(QObject):
-    progress = Signal(str, int, int)
-    file_processed = Signal(str, float)
-    finished = Signal(int, int, str, str)
+    file_processed = Signal(object, float, bool)
+    finished = Signal()
     failed = Signal(str)
 
     def __init__(
         self,
-        input_dir: str,
+        files: tuple[Path, ...],
         output_dir: str,
-        exclude_files: list[Path] | None = None,
+        resume: bool = False,
     ) -> None:
         super().__init__()
-        self.input_dir = Path(input_dir)
+        self.files = files
         self.output_dir = Path(output_dir)
-        self.exclude_files = exclude_files or []
+        self.resume = resume
 
     @Slot()
     def run(self) -> None:
         try:
-            excluded = {
-                path.resolve()
-                for path in self.exclude_files
-            }
-
-            files_count = sum(
-                1
-                for path in self.input_dir.iterdir()
-                if path.is_file()
-                and path.suffix.lower() == ".xyz"
-                and path.resolve() not in excluded
-            )
-
-            results = []
-            error_messages = []
-            success_count = 0
-            started_at = time.perf_counter()
-
-            iterator = iter_process_directory(
-                input_dir=self.input_dir,
-                export_dir=self.output_dir,
-                debug=False,
-            )
-
-            for index, result in enumerate(iterator, start=1):
-                elapsed = sum(result.timings.values())
-
-                self.file_processed.emit(
-                    str(result.input_path),
-                    elapsed,
-                )
-
-                if result.success:
-                    success_count += 1
+            self.output_dir.mkdir(parents=True, exist_ok=True)
+            with TemporaryDirectory(dir=self.output_dir, prefix='.pc-') as tmp:
+                if self.resume:
+                    with closing(sqlite3.connect(self.output_dir / '.pointcloud-progress.sqlite')) as db:
+                        db.execute(
+                            'CREATE TABLE IF NOT EXISTS completed ('
+                            'name TEXT PRIMARY KEY, version TEXT, source BLOB, output BLOB)'
+                        )
+                        self._run_files(Path(tmp), db)
                 else:
-                    error_messages.append(
-                        f"{result.input_path.name}: {result.error}"
-                    )
-
-                file_result = result.to_dict()
-                file_result["output_path"] = (
-                    str(result.output_path)
-                    if result.output_path else None
-                )
-                file_result["timings"] = result.timings
-
-                results.append(file_result)
-
-                self.progress.emit(
-                    f"Обработано файлов: {index} из {files_count}",
-                    index,
-                    files_count,
-                )
-
-            elapsed_seconds = time.perf_counter() - started_at
-
-            report = (
-                "\n\nОшибки:\n" + "\n".join(error_messages)
-                if error_messages else ""
-            )
-
-            json_report = json.dumps(
-                {
-                    "success": success_count == files_count,
-                    "input_dir": str(self.input_dir.resolve()),
-                    "export_dir": str(self.output_dir.resolve()),
-                    "elapsed_seconds": elapsed_seconds,
-                    "files": results,
-                },
-                ensure_ascii=False,
-                indent=2,
-                allow_nan=False,
-            )
-
-            self.finished.emit(
-                success_count,
-                files_count,
-                report,
-                json_report,
-            )
-
-        except Exception as error:
+                    self._run_files(Path(tmp), None)
+        except Exception as error:  # noqa: BLE001 — граница QThread, разблокируем GUI
             self.failed.emit(str(error))
+        else:
+            self.finished.emit()
+
+    def _run_files(self, staging: Path, db: sqlite3.Connection | None) -> None:
+        for path in self.files:
+            started_at = time.perf_counter()
+            if db is not None:
+                # Только при явном выборе продолжения читаем файлы для проверки.
+                # Одного имени, даты или размера недостаточно для неполного NPY.
+                try:
+                    source_hash = _digest(path)
+                except OSError as error:
+                    result = FileProcessingResult(path, False, error=str(error))
+                    self.file_processed.emit(result, time.perf_counter() - started_at, False)
+                    continue
+                previous = db.execute(
+                    'SELECT output FROM completed WHERE name=? AND version=? AND source=?',
+                    (path.name, _PIPELINE, source_hash),
+                ).fetchone()
+                output = self.output_dir / f'{path.stem}_cleaned.npy'
+                if previous and output.is_file() and _digest(output) == previous[0]:
+                    result = FileProcessingResult(path, True, output_path=output)
+                    self.file_processed.emit(result, time.perf_counter() - started_at, True)
+                    continue
+
+            result = _process_xyz(path, staging)
+            if db is not None and result.success:
+                with db:
+                    db.execute(
+                        'INSERT OR REPLACE INTO completed VALUES (?, ?, ?, ?)',
+                        (path.name, _PIPELINE, source_hash, _digest(result.output_path)),
+                    )
+            self.file_processed.emit(result, time.perf_counter() - started_at, False)

@@ -108,3 +108,19 @@ def completed_run(tmp_path: Path) -> Path:
         writer.writerow(['16 Равнина.npy', 60, 0.71, 0.76, 0.66, 0.82])
 
     return run_dir
+
+
+@pytest.fixture
+def wait_for_ui():
+    import time
+
+    from PySide6.QtWidgets import QApplication
+
+    def wait(predicate, timeout=8):
+        limit = time.monotonic() + timeout
+        while not predicate() and time.monotonic() < limit:
+            QApplication.processEvents()
+            time.sleep(0.005)
+        assert predicate()
+
+    return wait

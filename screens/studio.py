@@ -8,7 +8,7 @@ import re
 import shlex
 from pathlib import Path
 
-from PySide6.QtCore import QObject, Qt, QThread, Signal, Slot
+from PySide6.QtCore import QAbstractTableModel, QObject, Qt, QThread, Signal, Slot
 from PySide6.QtGui import QTextCursor
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
     QProgressDialog,
     QPushButton,
     QSpinBox,
+    QTableView,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -60,6 +61,7 @@ from studio_environment import (
     EnvironmentStatus,
     inspect_environment,
 )
+from studio_index import LatestRead
 from studio_processes import ManagedProcess
 from studio_widgets import ProjectRequired, action_icon, open_in_file_manager
 
@@ -313,6 +315,42 @@ class ProjectsPage(StudioPage):
             self.table.setItem(row, 2, state)
 
 
+class SceneTableModel(QAbstractTableModel):
+    """Форматировать значения только для видимых строк."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.rows = []
+
+    def replace(self, rows):
+        self.beginResetModel()
+        self.rows = rows
+        self.endResetModel()
+
+    def rowCount(self, parent=None):
+        return 0 if parent is not None and parent.isValid() else len(self.rows)
+
+    def columnCount(self, parent=None):
+        return 0 if parent is not None and parent.isValid() else 3
+
+    def headerData(self, section, orientation, role):
+        if role == Qt.ItemDataRole.DisplayRole and orientation == Qt.Orientation.Horizontal:
+            return ('Сцена', 'Точек', 'Размер')[section]
+
+    def data(self, index, role):
+        if not index.isValid():
+            return None
+        scene = self.rows[index.row()]
+        if role == Qt.ItemDataRole.ToolTipRole:
+            return str(scene.path)
+        if role == Qt.ItemDataRole.DisplayRole:
+            if index.column() == 0:
+                return scene.path.name
+            if index.column() == 1:
+                return f'{scene.points:,}'.replace(',', ' ')
+            return human_bytes(scene.bytes_on_disk)
+
+
 class DatasetsPage(StudioPage):
     def __init__(self, context: StudioContext, parent: QWidget | None = None) -> None:
         super().__init__(context, parent)
@@ -363,7 +401,7 @@ class DatasetsPage(StudioPage):
         datasets_layout.addWidget(self.unlink)
         refresh = QPushButton('Перечитать')
         refresh.setObjectName('secondaryButton')
-        refresh.clicked.connect(self.refresh)
+        refresh.clicked.connect(self._rescan)
         datasets_layout.addWidget(refresh)
         content.addWidget(datasets_card)
 
@@ -387,8 +425,12 @@ class DatasetsPage(StudioPage):
         self.search.setPlaceholderText('Поиск по сценам…')
         self.search.textChanged.connect(self.filter_scenes)
         scenes_layout.addWidget(self.search)
-        self.scene_table = QTableWidget(0, 3)
-        self.scene_table.setHorizontalHeaderLabels(['Сцена', 'Точек', 'Размер'])
+        self.scene_table = QTableView()
+        self.scene_model = SceneTableModel(self.scene_table)
+        self.scene_table.setModel(self.scene_model)
+        self.scene_table.horizontalHeader().setResizeContentsPrecision(24)
+        self.scene_table.setShowGrid(False)
+        self.scene_table.setWordWrap(False)
         self.scene_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         for column in (1, 2):
             self.scene_table.horizontalHeader().setSectionResizeMode(
@@ -399,7 +441,7 @@ class DatasetsPage(StudioPage):
         self.scene_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.scene_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.scene_table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
-        self.scene_table.currentCellChanged.connect(self.scene_selected)
+        self.scene_table.selectionModel().currentRowChanged.connect(self.scene_selected)
         scenes_layout.addWidget(self.scene_table, 1)
         content.addWidget(scenes_card, 1)
 
@@ -459,6 +501,14 @@ class DatasetsPage(StudioPage):
         self.dataset_title.setMinimumWidth(1)
         self.preview_status.setMinimumWidth(1)
         self.preview_status.setWordWrap(True)
+        self._snapshot = None
+        self._preferred_folder = None
+        self._selected_info = None
+        self._validate = LatestRead(self)
+        self._validate.ready.connect(self._validated)
+        self._validate.failed.connect(self._validation_error)
+        context.index.changed.connect(self._display_index)
+        context.index.failed.connect(self._index_error)
 
     @staticmethod
     def _add_stat(layout: QHBoxLayout, title: str) -> QLabel:
@@ -476,38 +526,84 @@ class DatasetsPage(StudioPage):
         selected = QFileDialog.getExistingDirectory(self, 'Папка со сценами .npy')
         if not selected:
             return
-        dataset = read_dataset(Path(selected))
+        self.add_folder.setEnabled(False)
+        self.add_folder.setText('Проверка…')
+        self._validate.start(read_dataset, Path(selected))
+
+    def _validation_error(self, reason):
+        self.add_folder.setEnabled(True)
+        self.add_folder.setText('Добавить папку')
+        QMessageBox.warning(self, 'Нет подходящих сцен', reason)
+
+    def _validated(self, dataset):
         if not dataset.scenes:
-            reason = '\n'.join(dataset.rejected[:4]) or 'В папке нет файлов .npy.'
-            QMessageBox.warning(self, 'Нет подходящих сцен', reason)
+            self._validation_error('\n'.join(dataset.rejected[:4]) or 'В папке нет файлов .npy.')
             return
-        self.context.link_dataset(dataset.path)
+        self.add_folder.setEnabled(True)
+        self.add_folder.setText('Добавить папку')
+        self._choose_folder(dataset.path, dataset)
+
+    def _choose_folder(self, path, seed=None):
+        self._preferred_folder = path.resolve()
+        self.search.blockSignals(True)
         self.search.clear()
+        self.search.blockSignals(False)
+        self.context.link_dataset(path, seed=seed)
         self.refresh()
-        self.dataset_list.setCurrentRow(0)
 
     def unlink_dataset(self) -> None:
         if self.selected_dataset:
             self.context.link_dataset(self.selected_dataset.path, remove=True)
-            self.refresh()
 
-    def refresh(self) -> None:
-        current_row = self.dataset_list.currentRow()
+    def on_project_changed(self, _root):
+        self._validate.cancel()
+        self.add_folder.setEnabled(True)
+        self.add_folder.setText('Добавить папку')
+        self._preferred_folder = None
+        self.search.blockSignals(True)
+        self.search.clear()
+        self.search.blockSignals(False)
+        self.clear_preview()
+        self.refresh()
+
+    def _rescan(self):
+        self.context.index.refresh(force=True)
+        self.dataset_title.setText('Обновление списка…')
+
+    def _index_error(self, error):
+        self.dataset_title.setText('Не удалось обновить список')
+        self.dataset_path.setText(error)
+
+    def refresh(self):
+        self.context.index.refresh()
+        self._display_index()
+
+    def _display_index(self):
+        if self.parentWidget() is not None and self.isHidden():
+            return
+        snapshot = self.context.index.snapshot
+        if self._snapshot is snapshot and (not self._preferred_folder or self.context.index.busy):
+            if not self.context.index.busy:
+                self.dataset_title.setText(self.selected_dataset.path.name if self.selected_dataset else 'Датасеты не найдены')
+            return
+        if self._snapshot is not None and snapshot.root != self._snapshot.root:
+            self.clear_preview()
+        selected = self._preferred_folder or (self.selected_dataset.path if self.selected_dataset else None)
+        if not self.context.index.busy:
+            self._preferred_folder = None
+        self._snapshot = snapshot
         self.dataset_list.clear()
-        self.datasets = self.context.datasets()
+        self.datasets = list(snapshot.datasets)
         self.unlink.hide()
+        previous = self.preview_model.currentData()
         self.preview_model.clear()
         for key, name in TARGET_TITLES.items():
             path = BASE_DIR / 'assets' / 'fusion' / key / 'best_model.pt'
             if path.is_file():
                 self.preview_model.addItem(name, str(path))
-        if self.context.project_root is not None:
-            for artifact in scan_artifacts(self.context.project_root):
-                if artifact.category == 'Модели':
-                    self.preview_model.addItem(
-                        f'{artifact.run_name} · {artifact.path.name}',
-                        str(artifact.path),
-                    )
+        for artifact in snapshot.models:
+            self.preview_model.addItem(f'{artifact.run_name} · {artifact.relative_path or artifact.path.name}', str(artifact.path))
+        self.preview_model.setCurrentIndex(max(0, self.preview_model.findData(previous)))
         for dataset in self.datasets:
             item = QListWidgetItem(dataset.path.name)
             item.setToolTip(
@@ -516,11 +612,12 @@ class DatasetsPage(StudioPage):
             )
             self.dataset_list.addItem(item)
         if self.datasets:
-            self.dataset_list.setCurrentRow(min(max(current_row, 0), len(self.datasets) - 1))
+            row = next((i for i, d in enumerate(self.datasets) if d.path == selected), 0)
+            self.dataset_list.setCurrentRow(row)
         else:
             self.selected_dataset = None
-            self.scene_table.setRowCount(0)
-            self.dataset_title.setText('Датасеты не найдены')
+            self.scene_model.replace([])
+            self.dataset_title.setText('Поиск сцен…' if self.context.index.busy else 'Датасеты не найдены')
             self.dataset_path.setText('Нажмите «Добавить папку» и выберите папку со сценами .npy.')
             self.clear_preview()
             for label in (self.stat_scenes, self.stat_points, self.stat_size, self.stat_columns):
@@ -544,25 +641,22 @@ class DatasetsPage(StudioPage):
         self.stat_columns.setText(', '.join(map(str, columns)))
         self.populate_scenes(dataset.scenes)
 
-
     def populate_scenes(self, scenes) -> None:
         query = self.search.text().strip().casefold()
         visible = [scene for scene in scenes if query in scene.path.name.casefold()]
-        self.scene_table.setRowCount(0)
-        self.scene_table.setRowCount(len(visible))
-        for row, scene in enumerate(visible):
-            name = QTableWidgetItem(scene.path.name)
-            name.setData(Qt.ItemDataRole.UserRole, str(scene.path))
-            self.scene_table.setItem(row, 0, name)
-            self.scene_table.setItem(row, 1, QTableWidgetItem(f'{scene.points:,}'.replace(',', ' ')))
-            self.scene_table.setItem(row, 2, QTableWidgetItem(human_bytes(scene.bytes_on_disk)))
-
+        scroll = self.scene_table.verticalScrollBar()
+        offset = scroll.value()
+        self.scene_model.replace(visible)
         if visible:
-            self.scene_table.setCurrentCell(0, 0)
+            row = next((i for i, scene in enumerate(visible) if scene.path == self.selected_scene), 0)
+            self.scene_table.setCurrentIndex(self.scene_model.index(row, 0))
+            if row:
+                scroll.setValue(offset)
         else:
             self.clear_preview()
 
     def clear_preview(self) -> None:
+        self._selected_info = None
         self.selected_scene = None
         self._pending_preview = None
         if self._preview_thread:
@@ -575,13 +669,14 @@ class DatasetsPage(StudioPage):
         if self.selected_dataset is not None:
             self.populate_scenes(self.selected_dataset.scenes)
 
-    def scene_selected(self) -> None:
-        row = self.scene_table.currentRow()
-        if row < 0 or self.scene_table.item(row, 0) is None:
+    def scene_selected(self, index) -> None:
+        if not index.isValid():
             return
-        self.selected_scene = Path(
-            self.scene_table.item(row, 0).data(Qt.ItemDataRole.UserRole)
-        )
+        selected = self.scene_model.rows[index.row()]
+        if selected == self._selected_info and (self.canvas.cloud is not None or self._preview_thread):
+            return
+        self._selected_info = selected
+        self.selected_scene = selected.path
         self.load_preview(self.selected_scene)
 
     def load_preview(self, path: Path) -> None:
@@ -710,12 +805,7 @@ class DatasetsPage(StudioPage):
     def _mini_completed(self, target: Path) -> None:
         if self._mini_progress is not None:
             self._mini_progress.setValue(self._mini_progress.maximum())
-        self.context.link_dataset(target)
-        self.refresh()
-        for index, dataset in enumerate(self.datasets):
-            if dataset.path == target:
-                self.dataset_list.setCurrentRow(index)
-                break
+        self._choose_folder(target)
         QMessageBox.information(self, 'Мини-копия готова', str(target))
 
     @Slot(str)
@@ -936,24 +1026,7 @@ class RunsPage(StudioPage):
         if run is None or self.context.project_root is None:
             return
         dialog = LaunchDialog(self.context, parent=self)
-        dialog.run_name.setText(run.name)
-        if run.target in {dialog.target.itemText(i) for i in range(dialog.target.count())}:
-            dialog.target.setCurrentText(run.target)
-        if run.features:
-            dialog.features.setCurrentText(run.features)
-        launch = run.best.get('launch') if isinstance(run.best, dict) else None
-        if isinstance(launch, dict):
-            for key, widget in (
-                ('seed', dialog.seed),
-                ('epochs', dialog.epochs),
-                ('patch_points', dialog.patch_points),
-                ('patches_per_scene', dialog.patches_per_scene),
-                ('workers', dialog.workers),
-            ):
-                value = launch.get(key)
-                if isinstance(value, int):
-                    widget.setValue(value)
-        dialog._update_command()
+        dialog.restore_run(run)
         dialog.exec()
 
 

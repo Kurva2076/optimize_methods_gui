@@ -12,6 +12,7 @@ from pathlib import Path
 from PySide6.QtCore import QObject, QSettings, QStandardPaths, Signal
 
 from studio_data import is_project, scan_datasets
+from studio_index import ProjectIndex
 from studio_processes import ProcessRegistry
 
 
@@ -46,6 +47,13 @@ class StudioContext(QObject):
             elif getattr(sys, 'frozen', False):
                 self.project_root = self._standalone_project()
 
+        self.index = ProjectIndex(self)
+        self.project_changed.connect(self.index.invalidate)
+        self.processes.process_added.connect(self._watch_process)
+
+    def _watch_process(self, process):
+        process.finished.connect(self.index.invalidate)
+
     @staticmethod
     def _standalone_project() -> Path:
         # EXE распаковывается во временную папку. Проект и окружение должны пережить перезапуск.
@@ -71,12 +79,16 @@ class StudioContext(QObject):
         values = self.settings.value(self._datasets_key, [], type=list)
         return [Path(value) for value in values if isinstance(value, str) and value]
 
-    def link_dataset(self, path: Path, *, remove: bool = False) -> None:
+    def link_dataset(self, path: Path, *, remove: bool = False, seed=None) -> None:
         path = path.resolve()
         paths = [str(p) for p in self.linked_datasets if p != path]
         if not remove:
             paths.insert(0, str(path))
         self.settings.setValue(self._datasets_key, paths)
+        if seed:
+            self.index.refresh(seed=seed)
+        else:
+            self.index.invalidate()
         self.datasets_changed.emit()
 
     def datasets(self):

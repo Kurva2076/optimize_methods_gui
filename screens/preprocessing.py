@@ -1,10 +1,11 @@
-import json
 from pathlib import Path
 
+from lib.pipeline import FileProcessingResult
 from PySide6.QtCore import QEvent, QSize, Qt, QThread, QTimer, Slot
 from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap, QShowEvent
 from PySide6.QtWidgets import (
     QApplication,
+    QCheckBox,
     QFileDialog,
     QFrame,
     QHBoxLayout,
@@ -12,6 +13,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QMessageBox,
     QPushButton,
+    QSizePolicy,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -57,6 +59,16 @@ QTableWidget#preprocessingFileTable::item:selected {
 
 
 _DARK_SCREEN_STYLES = """
+QCheckBox {
+    color: #D8E2F0;
+}
+QCheckBox:disabled {
+    color: #9BAAC0;
+}
+QCheckBox::indicator:unchecked {
+    background: #0F192A;
+    border-color: #7188A8;
+}
 QLabel#screenTitle, QLabel#cardTitle, QLabel#dropZonePrimary,
 QLabel#filesCountLabel, QLabel#statusTitle {
     color: #E6EDF7;
@@ -117,78 +129,30 @@ class PreprocessingScreen(BaseScreen):
         super().__init__(parent)
         self._dark_theme_applied: bool | None = None
         self._apply_theme()
-        self.input_dir: str
-        self.output_dir: str
-        self.all_files: list[Path]
-        self.excluded_files: list[Path]
-        self.processing_times: dict[str, float]
-        self.preprocessing_info: list[dict]
-        self._preprocessing_completed: bool
-
-        self._thread: QThread | None
-        self._worker: OptimizationWorker | None
-
-        self.rotation_angle: int
-        self.rotation_timer: QTimer
-        self._viewer_windows: set[PointCloudViewerDialog]
 
     def init_state(self) -> None:
         self.input_dir = ''
         self.output_dir = ''
-        self.all_files = []
-        self.excluded_files = []
-        self.processing_times = {}
-        self.preprocessing_info = [
-            {
-                "file_name": "Демонстрационный набор данных",
-                "loaded_rows": 115113,
-                "classes": [2, 3, 4, 5, 6],
-                "coordinate_ranges": {
-                    "X": (0.05, 100.00),
-                    "Y": (0.01, 119.99),
-                    "Z": (-16.91, 41.96),
-                },
-                "cloud_step": 0.788,
-                "filters": [
-                    {"name": "hag", "removed": 1, "removed_percent": 0.001,
-                     "remaining": 115112, "elapsed": 0.1},
-                    {"name": "column_gap", "removed": 0, "removed_percent": 0.000,
-                     "remaining": 115112, "elapsed": 0.1},
-                    {"name": "clusters", "removed": 0, "removed_percent": 0.000,
-                     "remaining": 115112, "elapsed": 0.0},
-                ],
-            },
-            {
-                "file_name": "Демонстрационный набор данных",
-                "loaded_rows": 115113,
-                "classes": [2, 3, 4, 5, 6],
-                "coordinate_ranges": {
-                    "X": (0.05, 100.00),
-                    "Y": (0.01, 119.99),
-                    "Z": (-16.91, 41.96),
-                },
-                "cloud_step": 0.788,
-                "filters": [
-                    {"name": "hag", "removed": 1, "removed_percent": 0.001,
-                     "remaining": 115112, "elapsed": 0.1},
-                    {"name": "column_gap", "removed": 0, "removed_percent": 0.000,
-                     "remaining": 115112, "elapsed": 0.1},
-                    {"name": "clusters", "removed": 0, "removed_percent": 0.000,
-                     "remaining": 115112, "elapsed": 0.0},
-                ],
-            },
-        ]
-        self._preprocessing_completed = False
-
-        self._thread = None
-        self._worker = None
+        self.all_files: list[Path] = []
+        self._time_items: dict[Path, QTableWidgetItem] = {}
+        self.preprocessing_info: list[dict] = []
+        self._files: tuple[Path, ...] = ()
+        self._pending: list[tuple[FileProcessingResult, float, bool]] = []
+        self._errors: list[str] = []
+        self._reused = 0
+        self._flush_timer = QTimer(self)
+        self._flush_timer.setSingleShot(True)
+        self._flush_timer.setInterval(80)
+        self._flush_timer.timeout.connect(self._flush_results)
+        self._thread: QThread | None = None
+        self._worker: OptimizationWorker | None = None
+        self._viewer_windows: set[PointCloudViewerDialog] = set()
 
         self.rotation_angle = 0
         self.rotation_timer = QTimer(self)
         self.rotation_timer.setTimerType(Qt.TimerType.PreciseTimer)
         self.rotation_timer.setInterval(16)
         self.rotation_timer.timeout.connect(self.rotate_status_icon)
-        self._viewer_windows = set()
 
     def changeEvent(self, event: QEvent) -> None:
         super().changeEvent(event)
@@ -234,9 +198,7 @@ class PreprocessingScreen(BaseScreen):
     def _refresh_remove_icons(self) -> None:
         close_icon = _tinted_icon('close.svg', self._icon_color, QSize(14, 14))
         for row in range(self.file_table.rowCount()):
-            button = self.file_table.cellWidget(row, 4)
-            if isinstance(button, QPushButton):
-                button.setIcon(close_icon)
+            self.file_table.item(row, 4).setIcon(close_icon)
 
     def build_content(self, layout: QVBoxLayout) -> None:
         columns = QHBoxLayout()
@@ -260,7 +222,7 @@ class PreprocessingScreen(BaseScreen):
         self.files_card = card
         layout.addSpacing(5)
 
-        drop_zone = DropZone(callback=self.load_directory)
+        self.drop_zone = drop_zone = DropZone(callback=self.load_directory)
         drop_zone.setObjectName('dropZone')
         drop_zone.setMinimumHeight(120)
         drop_layout = QVBoxLayout(drop_zone)
@@ -292,7 +254,8 @@ class PreprocessingScreen(BaseScreen):
         files_header.addWidget(self.files_count_label)
         files_header.addStretch(1)
 
-        self.additional_info_button = QPushButton("Дополнительная информация")
+        self.additional_info_button = QPushButton("Статистика")
+        self.additional_info_button.setToolTip("Дополнительная информация о предобработке файлов")
         self.additional_info_button.setObjectName("primaryButton")
         self.additional_info_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.additional_info_button.setEnabled(False)
@@ -318,6 +281,9 @@ class PreprocessingScreen(BaseScreen):
         header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         for column in range(1, 5):
             header.setSectionResizeMode(column, QHeaderView.ResizeMode.ResizeToContents)
+        header.setResizeContentsPrecision(24)
+        self.file_table.setIconSize(QSize(14, 14))
+        self.file_table.cellClicked.connect(self._cell_clicked)
         self.file_table.verticalHeader().setVisible(False)
         self.file_table.setShowGrid(False)
         self.file_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
@@ -344,6 +310,8 @@ class PreprocessingScreen(BaseScreen):
         path_row = QHBoxLayout()
         self.output_label = QLabel('Папка не выбрана')
         self.output_label.setObjectName('pathLabel')
+        self.output_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.output_label.setTextFormat(Qt.TextFormat.PlainText)
         apply_shadow(self.output_label, blur=12, y_offset=2, alpha=25)
 
         self.output_button = QPushButton()
@@ -356,6 +324,13 @@ class PreprocessingScreen(BaseScreen):
         path_row.addWidget(self.output_label, 1)
         path_row.addWidget(self.output_button)
         layout.addLayout(path_row)
+        self.resume_box = QCheckBox('Продолжать с последнего сохранения')
+        self.resume_box.setToolTip(
+            'Включите перед первым запуском и при продолжении. В папке результатов '
+            'сохранится журнал. Пропускаются только файлы, для которых совпадают '
+            'контрольные суммы исходника и результата.'
+        )
+        layout.addWidget(self.resume_box)
         self.optimize_button = QPushButton('Оптимизировать данные')
         self.optimize_button.setObjectName('primaryButton')
         self.optimize_button.setMinimumHeight(40)
@@ -370,7 +345,8 @@ class PreprocessingScreen(BaseScreen):
             'Здесь будет отображаться ход выполнения и результат.',
         )
 
-        status_container = QFrame()
+        self.status_card = card
+        self.status_container = status_container = QFrame()
         status_container.setObjectName('statusContainer')
         status_container.setMinimumHeight(80)
         container_layout = QHBoxLayout(status_container)
@@ -389,6 +365,7 @@ class PreprocessingScreen(BaseScreen):
         self.status_desc = QLabel('Загрузите файлы и запустите оптимизацию данных.')
         self.status_desc.setObjectName('statusDesc')
         self.status_desc.setWordWrap(True)
+        self.status_desc.setTextFormat(Qt.TextFormat.PlainText)
         text_layout.addWidget(self.status_title)
         text_layout.addWidget(self.status_desc)
 
@@ -409,6 +386,8 @@ class PreprocessingScreen(BaseScreen):
         return card
 
     def load_directory(self, directory: str) -> None:
+        if self.is_busy():
+            return
         self.input_dir = directory
         try:
             self.all_files = sorted(
@@ -417,9 +396,12 @@ class PreprocessingScreen(BaseScreen):
             )
         except OSError:
             self.all_files = []
-        self.excluded_files = []
-        self._preprocessing_completed = False
+        self.preprocessing_info.clear()
         self.additional_info_button.setEnabled(False)
+        self.progress_bar.setValue(0)
+        self.progress_bar.setFormat('Ожидание: %p%')
+        self.status_title.setText('Ожидает запуска')
+        self.status_desc.setText('Проверьте параметры сохранения и запустите оптимизацию.')
         self.update_table()
 
     def select_input_dir(self) -> None:
@@ -433,47 +415,53 @@ class PreprocessingScreen(BaseScreen):
             self.load_output_directory(directory)
 
     def load_output_directory(self, directory: str) -> None:
+        if self.is_busy():
+            return
         self.output_dir = directory
         self.output_label.setText(directory)
+        self.output_label.setToolTip(directory)
+
+    @Slot(int, int)
+    def _cell_clicked(self, row: int, column: int) -> None:
+        if column == 4 and not self.is_busy():
+            self.remove_file(self.file_table.item(row, 4).data(Qt.ItemDataRole.UserRole))
 
     def remove_file(self, file_path: Path) -> None:
-        if file_path not in self.excluded_files:
-            self.excluded_files.append(file_path)
-            self.update_table()
+        if self.is_busy() or file_path not in self._time_items:
+            return
+        item = self._time_items.pop(file_path)
+        self.file_table.removeRow(item.row())
+        self._update_count()
+
+    def _update_count(self) -> None:
+        self.files_count_label.setText(f'Выбранные файлы ({len(self._time_items)})')
+        self.viewer_button.setEnabled(bool(self._time_items))
 
     def update_table(self) -> None:
-        self.file_table.setRowCount(0)
-        files_to_show = [f for f in self.all_files if f not in self.excluded_files]
-        self.files_count_label.setText(f'Выбранные файлы ({len(files_to_show)})')
-        self.viewer_button.setEnabled(bool(files_to_show))
-
+        # Создаём строки только при выборе папки, без 500+ отдельных QPushButton.
+        self._time_items.clear()
+        self.file_table.clearContents()
+        self.file_table.setRowCount(len(self.all_files))
         close_icon = _tinted_icon('close.svg', self._icon_color, QSize(14, 14))
-
-        for row, f in enumerate(files_to_show):
-            self.file_table.insertRow(row)
-            size_mb = f.stat().st_size / (1024 * 1024)
-            elapsed = self.processing_times.get(str(f))
-
-            cells = [
-                f.name,
-                f.suffix.lower(),
-                f'{size_mb:.1f} МБ',
-                f'{elapsed:.2f} с' if elapsed is not None else '—',
-            ]
-            for column, text in enumerate(cells):
-                item = QTableWidgetItem(text)
-                self.file_table.setItem(row, column, item)
-
-            btn = QPushButton()
-            btn.setIcon(close_icon)
-            btn.setIconSize(QSize(14, 14))
-            btn.setStyleSheet('background: transparent; border: none;')
-            btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn.clicked.connect(lambda checked=False, p=f: self.remove_file(p))
-            self.file_table.setCellWidget(row, 4, btn)
+        for row, path in enumerate(self.all_files):
+            try:
+                size_kb = path.stat().st_size / 1024
+                size = f'{size_kb / 1024:.1f} МБ' if size_kb >= 1024 else f'{size_kb:.1f} КБ'
+            except OSError:
+                size = '—'
+            for column, text in enumerate((path.name, path.suffix.lower(), size)):
+                self.file_table.setItem(row, column, QTableWidgetItem(text))
+            elapsed = QTableWidgetItem('—')
+            self.file_table.setItem(row, 3, elapsed)
+            self._time_items[path] = elapsed
+            remove = QTableWidgetItem(close_icon, '')
+            remove.setData(Qt.ItemDataRole.UserRole, path)
+            remove.setToolTip('Исключить из обработки')
+            self.file_table.setItem(row, 4, remove)
+        self._update_count()
 
     def open_3d_viewer(self) -> None:
-        files_to_show = [f for f in self.all_files if f not in self.excluded_files]
+        files_to_show = tuple(self._time_items)
         if not files_to_show:
             self._show_message(
                 QMessageBox.Icon.Warning,
@@ -498,13 +486,24 @@ class PreprocessingScreen(BaseScreen):
 
     def _set_controls_enabled(self, enabled: bool) -> None:
         self.optimize_button.setEnabled(enabled)
-        self.input_button.setEnabled(enabled)
+        self.drop_zone.setEnabled(enabled)
+        self.resume_box.setEnabled(enabled)
         self.output_button.setEnabled(enabled)
-        self.viewer_button.setEnabled(
-            enabled and any(f not in self.excluded_files for f in self.all_files)
-        )
+        self.viewer_button.setEnabled(enabled and bool(self._time_items))
+        # При изменении одной ячейки Qt иначе пересчитывает ширины столбцов
+        # и заново растеризует целые карточки для тени (включая анимацию).
+        mode = QHeaderView.ResizeMode
+        for column in range(1, 5):
+            self.file_table.horizontalHeader().setSectionResizeMode(
+                column, mode.ResizeToContents if enabled else mode.Fixed
+            )
+        self.file_table.setColumnHidden(4, not enabled)
+        for card in (self.files_card, self.status_card, self.status_container):
+            card.graphicsEffect().setEnabled(enabled)
 
     def start_optimization(self) -> None:
+        if self.is_busy() or self._thread is not None:
+            return
         if not self.input_dir:
             self._show_message(QMessageBox.Icon.Warning, 'Не выбрана папка', 'Сначала выберите папку с исходными файлами.')
             return
@@ -527,15 +526,20 @@ class PreprocessingScreen(BaseScreen):
             self._show_message(QMessageBox.Icon.Warning, 'Нет файлов', 'В выбранной папке нет файлов .xyz.')
             return
 
-        if len(self.all_files) == len(self.excluded_files):
+        if not self._time_items:
             self._show_message(QMessageBox.Icon.Warning, 'Нет файлов', 'Все файлы исключены из обработки.')
             return
 
         self._set_controls_enabled(False)
-        self._preprocessing_completed = False
+        self._files = tuple(self._time_items)
+        self.preprocessing_info.clear()
+        self._errors.clear()
+        self._reused = 0
+        for item in self._time_items.values():
+            item.setText('—')
+            item.setToolTip('')
         self.additional_info_button.setEnabled(False)
-        self.status_title.setText('Подготовка к обработке...')
-        self.status_desc.setText('Инициализация процесса...')
+        self._show_progress()
         self.progress_bar.setValue(0)
         self.progress_bar.setFormat('Обработка: %p%')
         self.rotation_angle = 0
@@ -544,16 +548,15 @@ class PreprocessingScreen(BaseScreen):
         self.set_busy(True)
 
         thread = QThread(self)
-        worker = OptimizationWorker(self.input_dir, self.output_dir, self.excluded_files)
+        worker = OptimizationWorker(self._files, self.output_dir, self.resume_box.isChecked())
         worker.moveToThread(thread)
 
         thread.started.connect(worker.run)
-        worker.progress.connect(self.update_progress)
-        worker.file_processed.connect(self.update_file_processing_time)
-        worker.finished.connect(self.optimization_finished)
-        worker.failed.connect(self.optimization_failed)
+        worker.file_processed.connect(self._queue_result)
         worker.finished.connect(thread.quit)
         worker.failed.connect(thread.quit)
+        worker.finished.connect(self.optimization_finished)
+        worker.failed.connect(self.optimization_failed)
 
         thread.finished.connect(worker.deleteLater)
         thread.finished.connect(thread.deleteLater)
@@ -567,26 +570,56 @@ class PreprocessingScreen(BaseScreen):
         self._thread = None
         self._worker = None
 
-    @Slot(str, int, int)
-    def update_progress(self, message: str, completed: int, total: int) -> None:
-        self.status_title.setText('Идет обработка...')
+    @Slot(object, float, bool)
+    def _queue_result(self, result: FileProcessingResult, elapsed: float, reused: bool) -> None:
+        self._pending.append((result, elapsed, reused))
+        if not self._flush_timer.isActive():
+            self._flush_timer.start()
+
+    @Slot()
+    def _flush_results(self) -> None:
+        self._flush_timer.stop()
+        for result, elapsed, reused in self._pending:
+            item = self._time_items[result.input_path]
+            if reused:
+                self._reused += 1
+                item.setText('Проверено')
+            elif result.success:
+                self.preprocessing_info.append(result.to_dict())
+                item.setText(f'{elapsed:.2f} с')
+            else:
+                self._errors.append(f'{result.input_path.name}: {result.error}')
+                item.setText('Ошибка')
+                item.setToolTip(result.error or 'Не удалось обработать файл')
+        self._pending.clear()
+        self._show_progress()
+
+    def _show_progress(self) -> None:
+        saved = len(self.preprocessing_info)
+        done = saved + len(self._errors) + self._reused
+        total = len(self._files)
+        message = f'Обработано {done} из {total} · Сохранено {saved} · Ошибок {len(self._errors)}'
+        if self._reused:
+            message += f' · Уже готово {self._reused}'
+        if done < total:
+            self.status_title.setText('Идёт обработка…')
+            name = self._files[done].name
+            message += '\n' + self.status_desc.fontMetrics().elidedText(
+                name, Qt.TextElideMode.ElideMiddle, max(180, self.status_desc.width())
+            )
         self.status_desc.setText(message)
-        self.progress_bar.setValue(round(completed / total * 100) if total else 0)
-
-    @Slot(str, float)
-    def update_file_processing_time(self, file_path: str, elapsed: float) -> None:
-        self.processing_times[file_path] = elapsed
-        self.update_table()
-
-    def set_preprocessing_info(self, files_info: list[dict]) -> None:
-        """Передать статистику, полученную извне (например, от OptimizationWorker)."""
-        self.preprocessing_info = files_info
+        self.progress_bar.setValue(done * 100 // total)
 
     def show_additional_info(self) -> None:
-        if not self._preprocessing_completed:
+        if not self.preprocessing_info:
             return
-        popup = PreprocessingInfoPopup(self.preprocessing_info, self)
+        row = self.file_table.currentRow()
+        current = self.file_table.item(row, 0) if row >= 0 else None
+        popup = PreprocessingInfoPopup(
+            self.preprocessing_info, self, selected=current.text() if current else ''
+        )
         popup.exec()
+        popup.deleteLater()
 
     def _show_message(
         self,
@@ -617,49 +650,37 @@ class PreprocessingScreen(BaseScreen):
         self.rotation_angle = 0
         self.status_icon_label.set_angle(0)
 
-    @Slot(int, int, str, str)
-    def optimization_finished(self, success_count: int, total: int, report: str, json_report: str) -> None:
+    def _end_processing(self) -> None:
+        self._flush_results()
         self._set_controls_enabled(True)
         self.stop_status_animation()
-        self._preprocessing_completed = 0 < total == success_count
-        self.additional_info_button.setEnabled(self._preprocessing_completed)
-        print(json.loads(json_report))
-        self.set_preprocessing_info(json.loads(json_report).get('files'))
-        self.progress_bar.setValue(100)
-        self.progress_bar.setFormat('Завершено: %p%')
+        self.additional_info_button.setEnabled(bool(self.preprocessing_info))
         self.set_busy(False)
 
-        if success_count == total:
-            self.status_title.setText('Оптимизация успешно завершена')
-            self.status_desc.setText(f'Обработано файлов: {success_count} из {total}.')
-            self._show_message(
-                QMessageBox.Icon.Information,
-                'Готово',
-                f'Успешно обработано файлов: {success_count} из {total}.\n\n'
-                f'Результаты сохранены в:\n{self.output_dir}',
-            )
-        else:
-            self.status_title.setText('Обработка завершена с ошибками')
-            self.status_desc.setText(f'Успешно: {success_count} из {total}. Ошибки в окне сообщения.')
-            self._show_message(
-                QMessageBox.Icon.Warning,
-                'Обработка завершена не полностью',
-                f'Успешно обработано файлов: {success_count} из {total}.'
-                f'{report}\n\nРезультаты находятся в:\n{self.output_dir}',
-            )
+    @Slot()
+    def optimization_finished(self) -> None:
+        self._end_processing()
+        self.progress_bar.setFormat('Завершено: %p%')
+        title = 'Обработка завершена с ошибками' if self._errors else 'Оптимизация успешно завершена'
+        self.status_title.setText(title)
+        report = self.status_desc.text()
+        if self._errors:
+            report += '\n\n' + '\n'.join(self._errors[:5])
+            if len(self._errors) > 5:
+                report += '\nОстальные ошибки доступны в подсказках таблицы.'
+        self._show_message(
+            QMessageBox.Icon.Warning if self._errors else QMessageBox.Icon.Information,
+            title,
+            f'{report}\n\nПапка результатов:\n{self.output_dir}',
+        )
 
     @Slot(str)
     def optimization_failed(self, error: str) -> None:
-        self._set_controls_enabled(True)
-        self.stop_status_animation()
-        self._preprocessing_completed = False
-        self.additional_info_button.setEnabled(False)
+        self._end_processing()
         self.progress_bar.setFormat('Ошибка обработки')
-        self.status_title.setText('Не удалось выполнить оптимизацию')
-        self.status_desc.setText('Проверьте исходные файлы и попробуйте снова.')
-        self.set_busy(False)
+        self.status_title.setText('Обработка остановлена')
         self._show_message(
             QMessageBox.Icon.Critical,
             'Ошибка оптимизации',
-            error,
+            f'{error}\n\n{self.status_desc.text()}\nПапка результатов:\n{self.output_dir}',
         )

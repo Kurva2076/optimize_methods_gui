@@ -273,7 +273,7 @@ QFrame#studioCard QListWidget::item:selected {
     font-weight: 600;
 }
 
-QFrame#studioCard QTableWidget {
+QFrame#studioCard QTableView {
     background: #FFFFFF;
     color: #253047;
     border: 1px solid #E1E8F2;
@@ -284,19 +284,19 @@ QFrame#studioCard QTableWidget {
     selection-color: #245FE5;
 }
 
-QFrame#studioCard QTableWidget::item {
+QFrame#studioCard QTableView::item {
     background: #FFFFFF;
     color: #253047;
     border-bottom: 1px solid #EEF2F7;
     padding: 6px;
 }
 
-QFrame#studioCard QTableWidget::item:selected {
+QFrame#studioCard QTableView::item:selected {
     background: #E7EFFF;
     color: #245FE5;
 }
 
-QFrame#studioCard QTableWidget QHeaderView::section {
+QFrame#studioCard QTableView QHeaderView::section {
     background: #F4F7FC;
     color: #697386;
     border: none;
@@ -603,26 +603,26 @@ QFrame#studioCard QCheckBox, QFrame#studioCard QLabel#fieldLabel {
     font-size: 13px;
     font-weight: 500;
 }
-QFrame#studioCard QTableWidget {
+QFrame#studioCard QTableView {
     padding: 5px;
     font-size: 12px;
 }
-QFrame#studioCard QTableWidget::item {
+QFrame#studioCard QTableView::item {
     padding: 3px 6px;
 }
-QFrame#studioCard QTableWidget QHeaderView::section {
+QFrame#studioCard QTableView QHeaderView::section {
     padding: 6px 5px;
     font-size: 12px;
 }
-QFrame#studioCard QTableWidget QHeaderView::section:vertical {
+QFrame#studioCard QTableView QHeaderView::section:vertical {
     padding: 4px 6px;
     border-right: 1px solid #E1E8F2;
 }
-QFrame#studioCard QTableWidget#matrix QHeaderView::section {
+QFrame#studioCard QTableView#matrix QHeaderView::section {
     padding: 5px 3px;
     font-size: 11px;
 }
-QFrame#studioCard QTableWidget#matrix::item {
+QFrame#studioCard QTableView#matrix::item {
     padding: 2px;
 }
 QFrame#studioCard QScrollBar:vertical, QFrame#studioCard QScrollBar:horizontal {
@@ -658,9 +658,9 @@ QWidget#studioWorkspace QPushButton#primaryButton:disabled {
     color: #526785;
 }
 QLabel#runSummary[compact="true"] { padding: 6px 9px; }
-QFrame#studioCard QTableWidget#matrix { padding: 3px; }
-QFrame#studioCard QTableWidget#liveTrials::item { padding: 2px; }
-QFrame#studioCard QTableWidget#liveTrials QHeaderView::section {
+QFrame#studioCard QTableView#matrix { padding: 3px; }
+QFrame#studioCard QTableView#liveTrials::item { padding: 2px; }
+QFrame#studioCard QTableView#liveTrials QHeaderView::section {
     font-size: 11px;
     padding: 6px 2px;
 }

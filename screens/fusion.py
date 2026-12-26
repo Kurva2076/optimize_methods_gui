@@ -29,6 +29,7 @@ from point_cloud_data import load_point_cloud
 from point_cloud_viewer import PointCloudViewerDialog
 from resources import BASE_DIR
 from screens.studio import StudioPage, panel, title_label
+from studio_index import LatestRead
 from studio_widgets import open_in_file_manager
 
 BUILTIN = BASE_DIR / "assets" / "fusion"
@@ -180,27 +181,50 @@ class FusionPage(StudioPage):
         self.source.currentIndexChanged.connect(self.source_changed)
         self.method.currentIndexChanged.connect(self.change_method)
         self.view_method.currentIndexChanged.connect(self.show_output)
+        self._preview = LatestRead(self)
+        self._preview.ready.connect(self._show_cloud)
+        self._preview.failed.connect(self._preview_error)
+        self._datasets = None
+        context.index.changed.connect(self._display_index)
         self.refresh()
 
     def refresh(self):
+        self.context.index.refresh()
+        self._display_index()
+
+    def _display_index(self):
         if self.process is not None:
             return
         same_project = self.project == self.context.project_root
-        self.project = self.context.project_root
+        snapshot = self.context.index.snapshot
+        if same_project and self._datasets == snapshot.datasets:
+            return
         current = self.source.currentData() if same_project else None
+        old_scene = self._indexed_scene(current)
+        self._datasets = snapshot.datasets
+        self.project = self.context.project_root
         self.source.blockSignals(True)
         self.source.clear()
-        for dataset in self.context.datasets():
+        for dataset in self._datasets:
             for scene in dataset.scenes:
                 self.source.addItem(
                     f"{dataset.path.name} / {scene.path.name}", str(scene.path)
                 )
-        if current and Path(current).is_file() and self.source.findData(current) < 0:
+        index = self.source.findData(current) if current else -1
+        # Сохраняем вручную открытый NPZ/NPY, но не удалённую из проекта сцену.
+        if current and index < 0 and old_scene is None and Path(current).is_file():
             self.source.addItem(Path(current).name, current)
-        self.source.setCurrentIndex(self.source.findData(current) if current else 0)
+            index = self.source.count() - 1
+        self.source.setCurrentIndex(max(0, index))
         self.source.blockSignals(False)
-        if not current or self.source.currentData() != current:
+        if not current or self.source.currentData() != current or old_scene != self._indexed_scene(current):
             self.source_changed()
+
+    def _indexed_scene(self, path):
+        if path:
+            target = Path(path)
+            return next((s for d in self._datasets or () for s in d.scenes if s.path == target), None)
+        return None
 
     def choose_source(self):
         name, _ = QFileDialog.getOpenFileName(
@@ -364,6 +388,7 @@ class FusionPage(StudioPage):
         self.set_priority(order, self.thresholds())
 
     def clear_output(self):
+        self._preview.cancel()
         self.output = None
         self.view_method.clear()
         self.view_method.hide()
@@ -466,6 +491,7 @@ class FusionPage(StudioPage):
         key = self.view_method.currentData()
         if not key or not self.output:
             return
+        self._preview.cancel()
         self.canvas.clear_cloud()
         self.open_3d.setEnabled(False)
         self.metrics.clear()
@@ -494,12 +520,18 @@ class FusionPage(StudioPage):
                             f"{row[1]}   ·   IoU {float(row[6]):.4f}   ·   F1 {float(row[7]):.4f}"
                         )
                 self.metrics.setText("\n".join(lines))
-            self.canvas.set_cloud(load_point_cloud(path, max_points=250_000))
-            self.canvas.set_point_size(2.4)
-            self.preview_path = path
-            self.open_3d.setEnabled(True)
+            self._preview.start(lambda: load_point_cloud(path, max_points=250_000))
         except (OSError, ValueError, IndexError, StopIteration, EOFError) as error:
             self.status.setText(f"Не удалось показать результат. {error}")
+
+    def _show_cloud(self, cloud):
+        self.canvas.set_cloud(cloud)
+        self.canvas.set_point_size(2.4)
+        self.preview_path = cloud.path
+        self.open_3d.setEnabled(True)
+
+    def _preview_error(self, message):
+        self.status.setText(f"Не удалось показать результат. {message}")
 
     def show_viewer(self):
         viewer = PointCloudViewerDialog(self.preview_path, self)

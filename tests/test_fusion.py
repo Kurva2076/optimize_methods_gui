@@ -50,12 +50,13 @@ def test_arbitrary_dataset_names_and_rejected_files(studio):
     assert info.scenes[0].path.is_file()
 
 
-def test_rapid_selection_keeps_last_scene(studio):
+def test_rapid_selection_keeps_last_scene(studio, wait_for_ui):
     context, folder = studio
     page = DatasetsPage(context)
     page.refresh()
+    wait_for_ui(lambda: page.scene_model.rowCount() == 4)
     for row in (1, 0, 3, 1, 2):
-        page.scene_table.setCurrentCell(row, 0)
+        page.scene_table.setCurrentIndex(page.scene_model.index(row, 0))
     deadline = time.monotonic() + 6
     while page._preview_thread and time.monotonic() < deadline:
         QApplication.processEvents()
@@ -65,7 +66,7 @@ def test_rapid_selection_keeps_last_scene(studio):
     page.deleteLater()
 
 
-def test_result_relocation_missing_prediction_and_stale_cloud(studio):
+def test_result_relocation_missing_prediction_and_stale_cloud(studio, wait_for_ui):
     context, _folder = studio
     path = context.project_root / "tests"
     path.mkdir()
@@ -79,22 +80,27 @@ def test_result_relocation_missing_prediction_and_stale_cloud(studio):
     np.save(path / "001_cleaned__run.npy", np.ones(21))
     np.save(path / "003_cleaned__run.npy", np.ones(200))
     page = AdvancedTestingPage(context)
+    wait_for_ui(lambda: page.canvas.cloud is not None)
     page.set_visual_mode("errors")
     assert page.canvas.cloud.source_count == 21
-    page.scene_table.setCurrentCell(1, 0)
+    page.scene_table.setCurrentIndex(page.scene_model.index(1, 0))
+    wait_for_ui(lambda: not page._preview.busy)
     assert page.result_scene.currentIndex() == 1
     assert page.canvas.cloud.source_count == 22
     assert not page.mode_buttons["errors"].isEnabled()
     assert "Нет прогноза" in page.legend.text()
     page.result_scene.setCurrentIndex(2)
+    wait_for_ui(lambda: not page._preview.busy)
     assert page.canvas.cloud.source_count == 23
     assert page._prediction is None
     for i in [3, 4]:
         page.result_scene.setCurrentIndex(i)
+        wait_for_ui(lambda: not page._preview.busy)
         assert page.canvas.cloud is None
         assert page._cloud is None
         assert not page.mode_buttons["prediction"].isEnabled()
     page.result_scene.setCurrentIndex(0)
+    wait_for_ui(lambda: not page._preview.busy)
     assert page.mode_buttons["prediction"].isEnabled()
     assert page.canvas.cloud.path.name == "001_cleaned.npy"
     page.deleteLater()
@@ -121,9 +127,10 @@ def test_priority_validation_and_identity():
         combine(hits, covered, priority=["noise"] * 5)
 
 
-def test_gui_keeps_thresholds_per_class_and_scene(studio):
+def test_gui_keeps_thresholds_per_class_and_scene(studio, wait_for_ui):
     context, _ = studio
     page = FusionPage(context)
+    wait_for_ui(lambda: page.source.count() == 4)
     page.spins[0].setValue(0.345)
     page.move_priority(0, 1)
     page.save_settings()

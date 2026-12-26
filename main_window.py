@@ -61,6 +61,7 @@ class MainWindow(QMainWindow):
             projects.project_opened.connect(
                 lambda _root: self.show_studio_section('datasets')
             )
+        self.studio_pages['artifacts'].test_model_requested.connect(self._test_model)
         self._init_ui()
         self.show_preprocessing()
 
@@ -81,6 +82,12 @@ class MainWindow(QMainWindow):
 
         self.sidebar = StudioSidebar(self.studio_context)
         self.sidebar.section_requested.connect(self.show_studio_section)
+        index = self.studio_context.index
+        index.started.connect(self._index_started)
+        index.changed.connect(self._index_updated)
+        index.failed.connect(self._index_updated)
+        if index.busy:
+            self._index_started()
         root.addWidget(self.sidebar)
 
         workspace = QWidget()
@@ -96,6 +103,17 @@ class MainWindow(QMainWindow):
             self.stack.addWidget(page)
         workspace_layout.addWidget(self.stack, 1)
         root.addWidget(workspace, 1)
+
+    def _index_started(self):
+        self.sidebar.buttons['datasets'].setText('Датасеты · загрузка…')
+
+    def _index_updated(self, error=''):
+        index = self.studio_context.index
+        if not index.busy:
+            button = self.sidebar.buttons['datasets']
+            count = len(index.snapshot.datasets)
+            button.setText('Датасеты · !' if error else f'Датасеты · {count}')
+            button.setToolTip(error)
 
     def go_to(self, index: int) -> None:
         """Совместимость со старым API: доступен только первый этап."""
@@ -121,12 +139,19 @@ class MainWindow(QMainWindow):
                 'Дождитесь завершения обработки перед переходом на другой экран.',
             )
             return
-        page.refresh()
         self.stack.setCurrentWidget(page)
         self.sidebar.set_active(section)
+        page.refresh()
+
+    def _test_model(self, path: str) -> None:
+        self.show_studio_section('testing')
+        self.studio_pages['testing'].choose_model(path)
 
     def _on_busy_changed(self, _busy: bool) -> None:
         self.sidebar.setEnabled(not self.preprocessing_screen.is_busy())
+        if not _busy:
+            self.studio_context.index.refresh(force=True)
+            self.sidebar.update_context()
 
     def closeEvent(self, event: QCloseEvent) -> None:
         if any(s.is_busy() for s in self.screens):

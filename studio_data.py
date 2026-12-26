@@ -7,7 +7,9 @@
 from __future__ import annotations
 
 import csv
+import filecmp
 import json
+import re
 import shutil
 import uuid
 from collections.abc import Callable, Iterable
@@ -26,6 +28,7 @@ class SceneInfo:
     points: int
     columns: int
     bytes_on_disk: int
+    modified_ns: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,6 +65,30 @@ class ArtifactInfo:
     path: Path
     category: str
     run_name: str = ''
+    source: str = 'Прогон'
+    target: str = ''
+    features: str = ''
+    f1: float | None = None
+    bytes_on_disk: int = 0
+    modified_ns: int = 0
+    relative_path: Path | None = None
+
+    @property
+    def title(self) -> str:
+        if self.source == 'Live':
+            match = re.fullmatch(r'(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)-\d+-.+', self.path.stem)
+            if match:
+                year, month, day, hour, minute, second = match.groups()
+                return f'{day}.{month}.{year} · {hour}:{minute}:{second}'
+        if self.source == 'Встроенная':
+            return self.path.parent.name
+        if self.source == 'Импорт':
+            return self.path.name
+        short = self.relative_path or Path(self.path.name)
+        if self.category == 'Модели' and short == Path('best_model.pt'):
+            return self.run_name
+        name = {'report.md': 'Отчёт', 'data_summary.md': 'Данные'}.get(short.name, short.name)
+        return ' / '.join((*short.parts[:-1], name))
 
 
 def is_project(path: str | Path) -> bool:
@@ -100,16 +127,22 @@ def npy_shape(path: str | Path) -> tuple[int, ...]:
             mmap.close()
 
 
-def read_dataset(directory: Path) -> DatasetInfo:
+def read_dataset(directory: Path, *, previous: DatasetInfo | None = None) -> DatasetInfo:
     """Читаем только заголовки NPY. Плоские массивы прогнозов не являются сценами."""
+    cached = {s.path: s for s in previous.scenes} if previous else {}
     scenes = []
     rejected = []
     for path in sorted(directory.glob('*.npy')):
         try:
+            stat = path.stat()
+            old = cached.get(path)
+            if old and (old.modified_ns, old.bytes_on_disk) == (stat.st_mtime_ns, stat.st_size):
+                scenes.append(old)
+                continue
             shape = npy_shape(path)
             if len(shape) != 2 or shape[0] <= 0 or shape[1] < 4:
                 raise ValueError('ожидается непустая таблица [класс, X, Y, Z, …]')
-            scenes.append(SceneInfo(path, shape[0], shape[1], path.stat().st_size))
+            scenes.append(SceneInfo(path, shape[0], shape[1], stat.st_size, stat.st_mtime_ns))
         except (OSError, ValueError, EOFError, AttributeError) as error:
             rejected.append(f'{path.name} — {error}')
     return DatasetInfo(directory, tuple(scenes), tuple(rejected))
@@ -276,58 +309,78 @@ def scan_runs(root: str | Path, runs_directory: str | Path | None = None) -> lis
     return result
 
 
-def scan_artifacts(root: str | Path) -> list[ArtifactInfo]:
+def _model_metadata(path: Path) -> tuple[str, str, float | None]:
+    """Метаданные конкретного файла, без загрузки PyTorch и десериализации весов."""
+    config = path.with_suffix('.json')
+    if path.name == 'best_model.pt':
+        config = path.with_name('best.json')
+    best = _read_json(config)
+    validation = best.get('val')
+    score = best.get('f1', best.get('best_f1'))
+    if score is None and isinstance(validation, dict):
+        score = validation.get('f1')
+    if type(score) not in (int, float) or not 0 <= score <= 1:
+        score = None
+    return (
+        _first_text(best, ('target',)),
+        _first_text(best, ('features', 'feature_set')),
+        score,
+    )
+
+
+def scan_artifacts(root: str | Path, *, include_bundled: bool = False) -> list[ArtifactInfo]:
+    """Один обход каталогов. Совпадающие имена в разных папках не являются дублями."""
     project = Path(root).expanduser().resolve()
     artifacts: list[ArtifactInfo] = []
     runs_root = project / 'runs'
-    if runs_root.is_dir():
-        for path in sorted(runs_root.rglob('*.md')):
-            artifacts.append(ArtifactInfo(path, 'Документы', _run_name(path, runs_root)))
-        for path in sorted(runs_root.rglob('*.pt')):
-            # best_model.pt в корне прогона является копией лучшего trial и
-            # удобнее для пользователя. Не показываем рядом все одноимённые
-            # промежуточные best.pt, если итоговая модель уже существует.
-            run_name = _run_name(path, runs_root)
-            run_root = runs_root / run_name if run_name else None
-            if (
-                path.name == 'best.pt'
-                and run_root is not None
-                and (run_root / 'best_model.pt').is_file()
-            ):
-                continue
-            artifacts.append(ArtifactInfo(path, 'Модели', run_name))
-        for path in sorted(runs_root.rglob('*.log')):
-            artifacts.append(ArtifactInfo(path, 'Логи', _run_name(path, runs_root)))
-    models_root = project / 'models'
-    if models_root.is_dir():
-        for path in sorted(models_root.glob('*.pt')):
-            artifacts.append(ArtifactInfo(path, 'Модели', 'Импортированные'))
-    unique: list[ArtifactInfo] = []
-    seen: set[tuple[str, str, str]] = set()
-    for artifact in artifacts:
-        key = (
-            artifact.category.casefold(),
-            artifact.run_name.casefold(),
-            artifact.path.name.casefold(),
-        )
-        if key in seen:
+    categories = {'.md': 'Документы', '.pt': 'Модели', '.log': 'Логи'}
+
+    def add(path: Path, run: str, relative: Path, source: str = 'Прогон') -> None:
+        category = categories.get(path.suffix.lower())
+        if not category or not path.is_file():
+            return
+        try:
+            stat = path.stat()
+        except OSError:
+            return
+        target, features, f1 = _model_metadata(path) if category == 'Модели' else ('', '', None)
+        artifacts.append(ArtifactInfo(
+            path, category, run, source, target, features, f1, stat.st_size, stat.st_mtime_ns, relative,
+        ))
+
+    for path in sorted(runs_root.rglob('*')):
+        if path.suffix.lower() not in categories:
             continue
-        seen.add(key)
-        unique.append(artifact)
-    return unique
+        parts = path.relative_to(runs_root).parts
+        run = parts[0] if len(parts) > 1 else 'Сводный отчёт'
+        relative = Path(*parts[1:]) if len(parts) > 1 else Path(path.name)
+        # write_best копирует веса лучшего trial в корень прогона.
+        if path.name == 'best.pt' and len(parts) == 3 and parts[1].startswith('trial_'):
+            final = runs_root / run / 'best_model.pt'
+            try:
+                if final.is_file() and filecmp.cmp(path, final, shallow=False):
+                    continue
+            except OSError:
+                pass  # Во время записи не скрывать потенциально уникальный файл.
+        add(path, run, relative)
 
-
-def _run_name(path: Path, runs_root: Path) -> str:
-    try:
-        relative = path.relative_to(runs_root)
-    except ValueError:
-        return ''
-    return relative.parts[0] if len(relative.parts) > 1 else 'Сводный отчёт'
+    for path in sorted((project / '.studio_logs').glob('*.log'), reverse=True):
+        # Имена задаёт ManagedProcess._open_log, в том числе для запусков без runs/.
+        name = path.stem.split('-', 3)
+        add(path, name[3] if len(name) == 4 else 'Live', Path(path.name), 'Live')
+    for path in sorted((project / 'models').glob('*.pt')):
+        add(path, 'Импортированные', Path(path.name), 'Импорт')
+    if include_bundled:
+        bundled = Path(__file__).resolve().parent / 'assets' / 'fusion'
+        for path in sorted(bundled.glob('*/best_model.pt')):
+            add(path, path.parent.name, Path(path.name), 'Встроенная')
+    return artifacts
 
 
 def read_text_preview(path: Path, limit: int = 200_000) -> str:
     try:
-        return path.read_text(encoding='utf-8', errors='replace')[:limit]
+        with path.open(encoding='utf-8', errors='replace') as stream:
+            return stream.read(limit)
     except OSError as error:
         return f'Не удалось прочитать файл: {error}'
 

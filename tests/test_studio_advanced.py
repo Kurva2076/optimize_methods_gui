@@ -151,7 +151,7 @@ def test_live_page_parses_process_log_without_starting_process(tmp_path: Path) -
 
 
 def test_testing_page_reads_metrics_confusion_and_prediction_cloud(
-    tmp_path: Path,
+    tmp_path: Path, wait_for_ui,
 ) -> None:
     app = QApplication.instance() or QApplication([])
     context = _context(tmp_path)
@@ -189,6 +189,7 @@ def test_testing_page_reads_metrics_confusion_and_prediction_cloud(
     )
 
     page = AdvancedTestingPage(context)
+    wait_for_ui(lambda: page.canvas.cloud is not None)
 
     assert page.result_list.count() == 1
     assert 'F1 0.7500' in page.metrics.text()
@@ -203,7 +204,7 @@ def test_testing_page_reads_metrics_confusion_and_prediction_cloud(
     app.processEvents()
 
 
-def test_artifacts_page_renders_markdown_and_models(tmp_path: Path) -> None:
+def test_artifacts_page_renders_markdown_and_models(tmp_path: Path, wait_for_ui) -> None:
     app = QApplication.instance() or QApplication([])
     context = _context(tmp_path)
     run = _run(tmp_path, 'ground_xyz', 0.81, 0.50)
@@ -213,15 +214,18 @@ def test_artifacts_page_renders_markdown_and_models(tmp_path: Path) -> None:
 
     page = AdvancedArtifactsPage(context)
 
-    assert page.list.count() == 3
-    assert all('ground_xyz ·' not in page.list.item(index).text() for index in range(page.list.count()))
-    document_row = next(
-        index
-        for index, artifact in enumerate(page.visible())
-        if artifact.category == 'Документы'
-    )
-    page.list.setCurrentRow(document_row)
-    page.select_artifact(document_row)
+    page.refresh()
+    wait_for_ui(page.copy.isEnabled)
+    assert page.tree.topLevelItemCount() == 1
+    group = page.tree.topLevelItem(0)
+    assert group.text(0) == 'ground_xyz'
+    assert group.child(0).text(0) == 'Отчёт'
     assert 'Отчёт' in page.markdown.toPlainText()
+    page.tabs.button(1).click()
+    assert page.models.item(0, 0).text() == 'ground_xyz'
+    assert page.models.item(0, 4).text() == '0.8100'
+    page.tabs.button(2).click()
+    wait_for_ui(page.copy.isEnabled)
+    assert page.plain.toPlainText() == 'epoch 1\n'
     page.deleteLater()
     app.processEvents()
