@@ -39,6 +39,11 @@ def parse_application_arguments(
         type=existing_directory,
         help='заранее выбрать существующую папку для результатов',
     )
+    parser.add_argument(
+        '--smoke-test',
+        action='store_true',
+        help='создать все экраны, проверить ресурсы и завершиться',
+    )
     return parser.parse_known_args(arguments)
 
 
@@ -74,6 +79,16 @@ def main() -> None:
         arguments.input_dir,
         arguments.output_dir,
     )
+    if arguments.smoke_test:
+        from fuse_scene import find_runs
+        from resources import BASE_DIR
+        find_runs(BASE_DIR / 'assets' / 'fusion')
+        for script in ('fuse_scene.py', 'fusion_inference.py', 'compare_scene.py', 'predict_scene.py'):
+            if not (BASE_DIR / script).is_file():
+                raise FileNotFoundError(script)
+        app.processEvents()
+        window.close()
+        return
     window.show()
     sys.exit(app.exec())
 

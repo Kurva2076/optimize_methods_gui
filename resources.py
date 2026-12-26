@@ -1,16 +1,19 @@
 from collections.abc import Iterable
 from pathlib import Path
 
+from PySide6.QtCore import QDir
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication, QStyleFactory
 
 BASE_DIR = Path(__file__).resolve().parent
 IMAGES_DIR = BASE_DIR / 'assets' / 'images'
+ICONS_DIR = BASE_DIR / 'assets' / 'icons'
 STYLES_DIR = BASE_DIR / 'assets' / 'styles'
 DATA_DIR = BASE_DIR / 'data'
 STYLE_FILES = [
     STYLES_DIR / 'styles.qss',
     STYLES_DIR / 'styles_shell.qss',
+    STYLES_DIR / 'styles_studio.qss',
     STYLES_DIR / 'styles_popup.qss',
     STYLES_DIR / 'styles_training.qss',
     STYLES_DIR / 'styles_viewer.qss',
@@ -19,6 +22,7 @@ STYLE_FILES = [
 
 def load_styles(style_files: Iterable[Path] | None = None) -> str:
     """Загрузить все QSS-файлы или явно сообщить о неполной сборке."""
+    QDir.setSearchPaths('pcicons', [str(ICONS_DIR)])
     selected_files = tuple(STYLE_FILES if style_files is None else style_files)
     missing_files = [path for path in selected_files if not path.is_file()]
     if missing_files:
@@ -38,6 +42,10 @@ def apply_application_style(app: QApplication) -> None:
 
 def image_path(name: str) -> Path:
     return IMAGES_DIR / name
+
+
+def studio_icon_path(name: str) -> Path:
+    return ICONS_DIR / name
 
 
 def icon(name: str) -> QIcon:

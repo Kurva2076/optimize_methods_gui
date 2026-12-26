@@ -1,0 +1,78 @@
+name: Windows build and smoke test
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - master
+      - main
+      - 'feature/**'
+  pull_request:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+
+      - name: Install GUI and test dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt -r requirements-dev.txt pyinstaller
+
+      - name: Run tests
+        shell: pwsh
+        env:
+          MLSTUDIO_SCREENSHOTS: build/ui
+        run: python -m pytest -q
+
+      - name: Save light and dark Windows previews
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Windows-UI
+          path: build/ui/*.png
+          retention-days: 7
+
+      - name: Build one-file application
+        shell: pwsh
+        run: powershell -ExecutionPolicy Bypass -File .\build_windows.ps1
+
+      - name: Smoke-test packaged executable
+        shell: pwsh
+        run: |
+          $app = Start-Process -FilePath '.\dist\PointCloudMLStudio.exe' -ArgumentList '--smoke-test' -PassThru
+          if (-not $app.WaitForExit(120000)) { throw "GUI smoke test timed out" }
+          if ($app.ExitCode -ne 0) { throw "GUI smoke test failed ($($app.ExitCode))" }
+
+      - name: Upload Windows executable
+        uses: actions/upload-artifact@v4
+        with:
+          name: PointCloudMLStudio-Windows
+          path: dist/PointCloudMLStudio.exe
+          if-no-files-found: error
+
+  windows-environment:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - name: Install GUI test harness
+        run: python -m pip install -r requirements-dev.txt
+      - name: Click install with Python and launcher removed from PATH
+        shell: pwsh
+        env:
+          MLSTUDIO_TEST_INSTALL: '1'
+          PYTHONUTF8: '1'
+        run: python -m pytest -q -s tests/test_studio_shell.py -k test_windows_install_button --basetemp "$env:RUNNER_TEMP\ml"

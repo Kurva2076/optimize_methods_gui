@@ -1,0 +1,666 @@
+/* Единая бело-синяя оболочка PointCloud / ML Studio. */
+
+/* The system palette may be dark while ML Studio uses the light theme. */
+QLabel { color: #253047; }
+
+QWidget#studioWorkspace {
+    background: #F3F7FC;
+}
+
+QFrame#studioSidebar {
+    background: #FFFFFF;
+    border: none;
+    border-right: 1px solid #E1E8F2;
+}
+
+#studioBrandTitle {
+    color: #111827;
+    font-size: 19px;
+    font-weight: 700;
+}
+
+#studioBrandSubtitle {
+    color: #64748B;
+    font-size: 11px;
+}
+
+QPushButton#studioNavButton {
+    background: transparent;
+    color: #253047;
+    border: none;
+    border: 1px solid transparent;
+    border-radius: 9px;
+    min-height: 32px;
+    padding: 0 7px;
+    text-align: left;
+    font-size: 13px;
+    font-weight: 500;
+}
+
+QPushButton#studioNavButton:hover {
+    background: #F0F5FD;
+}
+
+QPushButton#studioNavButton[active="true"] {
+    background: #E7EFFF;
+    color: #245FE5;
+    border-color: #CEDFFF;
+    font-weight: 700;
+}
+
+QFrame#resourcePanel {
+    background: #F8FAFD;
+    border: 1px solid #E2E9F3;
+    border-radius: 12px;
+}
+
+QFrame#sidebarFooter, QFrame#processPanel {
+    background: #F8FAFD;
+    border: 1px solid #E2E9F3;
+    border-radius: 10px;
+}
+
+#projectFooterPath {
+    color: #64748B;
+    font-size: 10px;
+}
+
+#processPanelTitle {
+    color: #64748B;
+    font-size: 10px;
+    font-weight: 700;
+}
+
+QFrame#processRow {
+    background: transparent;
+    border: none;
+}
+
+QFrame#processStatusDot {
+    background: #D6A100;
+    border: none;
+    border-radius: 4px;
+}
+
+QFrame#processStatusDot[state="complete"] {
+    background: #16865A;
+}
+
+QFrame#processStatusDot[state="error"],
+QFrame#processStatusDot[state="stopped"] {
+    background: #D13438;
+}
+
+QPushButton#processRowButton {
+    background: transparent;
+    color: #344054;
+    border: none;
+    padding: 2px 0;
+    text-align: left;
+    font-size: 10px;
+}
+
+QPushButton#processRowButton:hover {
+    color: #245FE5;
+}
+
+QPushButton#themeButton {
+    background: #FFFFFF;
+    color: #344054;
+    border: 1px solid #D5DEEA;
+    border-radius: 7px;
+    min-height: 20px;
+    padding: 4px 7px;
+    font-size: 10px;
+    font-weight: 600;
+}
+
+QPushButton#themeButton:hover {
+    background: #EDF3FD;
+}
+
+#resourceName, #resourceValue {
+    color: #344054;
+    font-size: 11px;
+    font-weight: 600;
+}
+
+QProgressBar#resourceBar, QProgressBar#sceneSizeBar {
+    background: #DDE6F3;
+    border: none;
+    border-radius: 2px;
+    min-height: 5px;
+    max-height: 5px;
+}
+
+QProgressBar#resourceBar::chunk, QProgressBar#sceneSizeBar::chunk {
+    background: #356DF3;
+    border-radius: 2px;
+}
+
+QFrame#workflowHeader {
+    background: #FFFFFF;
+    border: 1px solid #E1E8F2;
+    border-radius: 14px;
+}
+
+#workflowHeader #stepCircle {
+    min-width: 34px;
+    max-width: 34px;
+    min-height: 34px;
+    max-height: 34px;
+    border-radius: 17px;
+}
+
+#studioPageTitle {
+    color: #111827;
+    font-size: 28px;
+    font-weight: 700;
+}
+
+#studioPageSubtitle {
+    color: #697386;
+    font-size: 13px;
+}
+
+QFrame#studioCard, QFrame#projectRequired {
+    background: #FFFFFF;
+    border: 1px solid #E1E8F2;
+    border-radius: 14px;
+}
+
+#panelTitle {
+    color: #111827;
+    font-size: 18px;
+    font-weight: 700;
+}
+
+#dialogTitle {
+    color: #111827;
+    font-size: 24px;
+    font-weight: 700;
+}
+
+#dialogSubtitle, #mutedText {
+    color: #697386;
+    font-size: 12px;
+}
+
+#emptyStateTitle {
+    color: #111827;
+    font-size: 22px;
+    font-weight: 700;
+}
+
+#emptyStateText {
+    color: #697386;
+    font-size: 14px;
+}
+
+#projectPath, #infoNote {
+    background: #F4F7FC;
+    color: #475467;
+    border: 1px solid #E1E8F2;
+    border-radius: 9px;
+    padding: 10px 12px;
+}
+
+QPushButton#secondaryButton {
+    background: #FFFFFF;
+    color: #344054;
+    border: 1px solid #D5DEEA;
+    border-radius: 9px;
+    padding: 9px 14px;
+    min-height: 18px;
+    font-weight: 600;
+}
+
+QPushButton#secondaryButton:hover {
+    background: #F4F7FC;
+    border-color: #B9C7DB;
+}
+
+QPushButton#dangerButton {
+    background: #FFFFFF;
+    color: #D13438;
+    border: 1px solid #F0C7CA;
+    border-radius: 9px;
+    padding: 9px 14px;
+    font-weight: 600;
+}
+
+QPushButton#dangerButton:hover {
+    background: #FFF1F2;
+}
+
+QPushButton#segmentButton {
+    background: #F0F3F8;
+    color: #344054;
+    border: none;
+    border-radius: 8px;
+    padding: 7px 14px;
+    font-weight: 600;
+}
+
+QPushButton#segmentButton:checked {
+    background: #356DF3;
+    color: #FFFFFF;
+}
+
+QListWidget#datasetList, QListWidget#runList, QFrame#studioCard QListWidget {
+    background: transparent;
+    border: none;
+    outline: none;
+    color: #253047;
+}
+
+QListWidget#datasetList::item, QListWidget#runList::item,
+QFrame#studioCard QListWidget::item {
+    border-radius: 9px;
+    padding: 10px 11px;
+    margin: 2px 0;
+}
+
+QListWidget#datasetList::item:hover, QListWidget#runList::item:hover,
+QFrame#studioCard QListWidget::item:hover {
+    background: #F1F5FB;
+}
+
+QListWidget#datasetList::item:selected, QListWidget#runList::item:selected,
+QFrame#studioCard QListWidget::item:selected {
+    background: #E7EFFF;
+    color: #245FE5;
+    font-weight: 600;
+}
+
+QFrame#studioCard QTableWidget {
+    background: #FFFFFF;
+    color: #253047;
+    border: 1px solid #E1E8F2;
+    border-radius: 8px;
+    gridline-color: transparent;
+    outline: none;
+    selection-background-color: #E7EFFF;
+    selection-color: #245FE5;
+}
+
+QFrame#studioCard QTableWidget::item {
+    background: #FFFFFF;
+    color: #253047;
+    border-bottom: 1px solid #EEF2F7;
+    padding: 6px;
+}
+
+QFrame#studioCard QTableWidget::item:selected {
+    background: #E7EFFF;
+    color: #245FE5;
+}
+
+QFrame#studioCard QTableWidget QHeaderView::section {
+    background: #F4F7FC;
+    color: #697386;
+    border: none;
+    border-bottom: 1px solid #E1E8F2;
+    padding: 8px;
+    font-size: 11px;
+    font-weight: 700;
+}
+
+QFrame#studioCard QHeaderView {
+    background: #F4F7FC;
+}
+
+QFrame#studioCard QLineEdit,
+QFrame#studioCard QComboBox,
+QFrame#studioCard QSpinBox,
+QFrame#studioCard QDoubleSpinBox,
+QDialog QLineEdit,
+QDialog QComboBox,
+QDialog QSpinBox,
+QDialog QDoubleSpinBox {
+    background: #F8FAFD;
+    color: #253047;
+    border: 1px solid #DCE4EF;
+    border-radius: 8px;
+    padding: 8px 10px;
+    min-height: 20px;
+    selection-background-color: #356DF3;
+}
+
+QFrame#studioCard QLineEdit:focus,
+QFrame#studioCard QComboBox:focus,
+QFrame#studioCard QSpinBox:focus,
+QFrame#studioCard QDoubleSpinBox:focus,
+QDialog QLineEdit:focus,
+QDialog QComboBox:focus,
+QDialog QSpinBox:focus,
+QDialog QDoubleSpinBox:focus {
+    border: 1px solid #356DF3;
+}
+
+QFrame#studioCard QLineEdit:disabled,
+QFrame#studioCard QComboBox:disabled,
+QFrame#studioCard QSpinBox:disabled,
+QFrame#studioCard QDoubleSpinBox:disabled {
+    background: #F1F4F8;
+    color: #64748B;
+}
+
+QFrame#studioCard QTableCornerButton::section {
+    background: #F4F7FC;
+    border: none;
+    border-bottom: 1px solid #E1E8F2;
+}
+
+QFrame#studioCard QScrollBar:horizontal,
+QFrame#studioCard QScrollBar:vertical {
+    background: #F1F4F8;
+    border: none;
+    margin: 0;
+}
+
+QFrame#studioCard QScrollBar:horizontal {
+    height: 9px;
+}
+
+QFrame#studioCard QScrollBar:vertical {
+    width: 9px;
+}
+
+QFrame#studioCard QScrollBar::handle:horizontal,
+QFrame#studioCard QScrollBar::handle:vertical {
+    background: #B9C7DB;
+    border-radius: 4px;
+    min-width: 28px;
+    min-height: 28px;
+}
+
+QFrame#studioCard QScrollBar::add-line,
+QFrame#studioCard QScrollBar::sub-line,
+QFrame#studioCard QScrollBar::add-page,
+QFrame#studioCard QScrollBar::sub-page {
+    background: transparent;
+    border: none;
+}
+
+#statName {
+    color: #7A8699;
+    font-size: 10px;
+    font-weight: 700;
+}
+
+#statValue {
+    color: #111827;
+    font-size: 20px;
+    font-weight: 700;
+}
+
+#legendText {
+    color: #475467;
+    font-size: 11px;
+}
+
+#pointCloudCanvas {
+    background: #08101D;
+    border: 1px solid #253754;
+    border-radius: 10px;
+}
+
+#runSummary {
+    background: #F4F7FC;
+    border: 1px solid #E1E8F2;
+    border-radius: 9px;
+    color: #344054;
+    padding: 12px;
+}
+
+#statusChip {
+    background: #E8F7EF;
+    color: #16794C;
+    border-radius: 10px;
+    padding: 4px 10px;
+    font-size: 11px;
+    font-weight: 700;
+}
+
+#statusChip[status="ошибка"] {
+    background: #FFF0F0;
+    color: #C6262E;
+}
+
+#statusChip[status="выполняется"] {
+    background: #FFF6D9;
+    color: #946200;
+}
+
+QPlainTextEdit#jsonPreview, QPlainTextEdit#artifactPreview,
+QPlainTextEdit#commandPreview, QPlainTextEdit#liveLog {
+    background: #F8FAFD;
+    color: #253047;
+    border: 1px solid #DCE4EF;
+    border-radius: 9px;
+    padding: 10px;
+    font-family: "Courier New";
+    font-size: 12px;
+    selection-background-color: #356DF3;
+}
+
+QPlainTextEdit#liveLog {
+    background: #0D1626;
+    color: #D6E2F4;
+    border-color: #24344F;
+}
+
+QTextBrowser#artifactMarkdown {
+    background: #F8FAFD;
+    color: #253047;
+    border: 1px solid #DCE4EF;
+    border-radius: 9px;
+    padding: 14px;
+    selection-background-color: #356DF3;
+}
+
+#environmentName {
+    color: #344054;
+    font-size: 14px;
+    font-weight: 600;
+}
+
+#environmentValue {
+    color: #245FE5;
+    font-size: 14px;
+    font-weight: 700;
+}
+
+QDialog {
+    background: #F3F7FC;
+}
+
+QDialog#launchDialog,
+QWidget#launchFormHost,
+QScrollArea#launchFormScroll,
+QWidget#launchFormViewport {
+    background: #F3F7FC;
+    color: #253047;
+}
+
+QLabel#launchFormLabel,
+QDialog#launchDialog QCheckBox,
+QDialog#launchDialog QLabel#sectionLabel {
+    color: #344054;
+}
+
+QDialog#launchDialog QCheckBox:disabled {
+    color: #64748B;
+}
+
+QScrollArea#launchFormScroll QScrollBar:vertical {
+    background: #E8EEF6;
+    border: none;
+    width: 10px;
+    margin: 0;
+}
+
+QScrollArea#launchFormScroll QScrollBar::handle:vertical {
+    background: #B5C2D3;
+    border-radius: 5px;
+    min-height: 28px;
+}
+
+QScrollArea#launchFormScroll QScrollBar::add-line:vertical,
+QScrollArea#launchFormScroll QScrollBar::sub-line:vertical,
+QScrollArea#launchFormScroll QScrollBar::add-page:vertical,
+QScrollArea#launchFormScroll QScrollBar::sub-page:vertical {
+    background: transparent;
+    border: none;
+}
+
+
+QFrame#studioCard[compact="true"] QPushButton#secondaryButton,
+QFrame#studioCard[compact="true"] QPushButton#segmentButton,
+QFrame#studioCard[compact="true"] QPushButton#primaryButton {
+    padding: 6px 9px;
+    font-size: 13px;
+}
+QFrame#studioCard[compact="true"] QDoubleSpinBox {
+    padding: 4px 6px;
+    min-height: 23px;
+}
+QFrame#studioCard QComboBox QAbstractItemView {
+    outline: none;
+    selection-background-color: #356DF3;
+    selection-color: white;
+}
+QFrame#studioCard QComboBox QAbstractItemView::item {
+    min-height: 26px;
+    padding: 3px 7px;
+}
+QFrame#studioCard QComboBox QAbstractItemView::item:selected {
+    background: #356DF3;
+    color: white;
+}
+
+/* Explicit subcontrols prevent platform button frames inside rounded fields. */
+QFrame#studioCard QComboBox, QDialog#launchDialog QComboBox,
+QFrame#studioCard QSpinBox, QFrame#studioCard QDoubleSpinBox,
+QDialog#launchDialog QSpinBox, QDialog#launchDialog QDoubleSpinBox,
+QFrame#studioCard[compact="true"] QDoubleSpinBox {
+    padding-right: 29px;
+    font-size: 13px;
+}
+QFrame#studioCard QComboBox::drop-down, QDialog#launchDialog QComboBox::drop-down,
+QFrame#studioCard QAbstractSpinBox::up-button, QFrame#studioCard QAbstractSpinBox::down-button,
+QDialog#launchDialog QAbstractSpinBox::up-button, QDialog#launchDialog QAbstractSpinBox::down-button {
+    subcontrol-origin: padding;
+    subcontrol-position: top right;
+    border: none;
+    background: transparent;
+    width: 28px;
+}
+QFrame#studioCard QAbstractSpinBox::down-button, QDialog#launchDialog QAbstractSpinBox::down-button {
+    subcontrol-position: bottom right;
+}
+QFrame#studioCard QComboBox::down-arrow, QDialog#launchDialog QComboBox::down-arrow,
+QFrame#studioCard QAbstractSpinBox::down-arrow, QDialog#launchDialog QAbstractSpinBox::down-arrow {
+    image: url("pcicons:expand.svg");
+    width: 15px;
+    height: 15px;
+}
+QFrame#studioCard QAbstractSpinBox::up-arrow, QDialog#launchDialog QAbstractSpinBox::up-arrow {
+    image: url("pcicons:collapse.svg");
+    width: 15px;
+    height: 15px;
+}
+QFrame#studioCard QAbstractSpinBox QLineEdit, QDialog#launchDialog QAbstractSpinBox QLineEdit {
+    background: transparent;
+    border: none;
+    padding: 0;
+    min-height: 0;
+}
+QCheckBox {
+    color: #344054;
+    spacing: 7px;
+}
+QCheckBox::indicator {
+    width: 16px;
+    height: 16px;
+    background: #FFFFFF;
+    border: 1px solid #879BB6;
+    border-radius: 4px;
+}
+QCheckBox::indicator:checked {
+    background: #3867F5;
+    border-color: #3867F5;
+    image: url("pcicons:check.svg");
+}
+QPushButton#secondaryButton:disabled {
+    background: #F1F4F8;
+    border-color: #DCE4EF;
+    color: #64748B;
+}
+QFrame#studioCard QCheckBox, QFrame#studioCard QLabel#fieldLabel {
+    color: #374760;
+    font-size: 13px;
+    font-weight: 500;
+}
+QFrame#studioCard QTableWidget {
+    padding: 5px;
+    font-size: 12px;
+}
+QFrame#studioCard QTableWidget::item {
+    padding: 3px 6px;
+}
+QFrame#studioCard QTableWidget QHeaderView::section {
+    padding: 6px 5px;
+    font-size: 12px;
+}
+QFrame#studioCard QTableWidget QHeaderView::section:vertical {
+    padding: 4px 6px;
+    border-right: 1px solid #E1E8F2;
+}
+QFrame#studioCard QTableWidget#matrix QHeaderView::section {
+    padding: 5px 3px;
+    font-size: 11px;
+}
+QFrame#studioCard QTableWidget#matrix::item {
+    padding: 2px;
+}
+QFrame#studioCard QScrollBar:vertical, QFrame#studioCard QScrollBar:horizontal {
+    background: transparent;
+}
+QFrame#studioCard QScrollBar::handle:horizontal, QFrame#studioCard QScrollBar::handle:vertical {
+    background: #A0B1C9;
+}
+QFrame#studioCard QScrollBar::handle:hover { background: #738BAD; }
+QFrame#studioCard QScrollBar::add-line, QFrame#studioCard QScrollBar::sub-line {
+    width: 0;
+    height: 0;
+}
+QFrame#studioCard QPlainTextEdit#liveLog QScrollBar::handle {
+    background: #637C9D;
+}
+QFrame#studioCard QPushButton#dangerButton, QFrame#studioCard QPushButton#secondaryButton,
+QFrame#studioCard QPushButton#primaryButton, QFrame#card QPushButton#primaryButton,
+QFrame#dropZone QPushButton#primaryButton, QFrame#card QPushButton#secondaryButton,
+QWidget#studioWorkspace QPushButton#primaryButton, QWidget#studioWorkspace QPushButton#secondaryButton,
+QDialog#launchDialog QPushButton#primaryButton, QDialog#launchDialog QPushButton#secondaryButton {
+    font-size: 13px;
+    font-weight: 600;
+    padding: 7px 11px;
+    min-height: 20px;
+    border-radius: 8px;
+}
+QWidget#studioWorkspace QPushButton#primaryButton, QDialog#launchDialog QPushButton#primaryButton {
+    border: 1px solid transparent;
+}
+QWidget#studioWorkspace QPushButton#primaryButton:disabled {
+    background: #DCE7FC;
+    color: #526785;
+}
+QLabel#runSummary[compact="true"] { padding: 6px 9px; }
+QFrame#studioCard QTableWidget#matrix { padding: 3px; }
+QFrame#studioCard QTableWidget#liveTrials::item { padding: 2px; }
+QFrame#studioCard QTableWidget#liveTrials QHeaderView::section {
+    font-size: 11px;
+    padding: 6px 2px;
+}

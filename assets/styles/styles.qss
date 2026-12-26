@@ -62,6 +62,18 @@ QFrame#dropZone[drag_active="true"] {
     border: 2px dashed #3867F5;
 }
 
+QLabel#dropZonePrimary {
+    color: #171717;
+    font-size: 18px;
+    font-weight: 600;
+}
+
+QLabel#dropZoneSecondary {
+    color: #737B89;
+    font-size: 13px;
+    margin-bottom: 10px;
+}
+
 QTableWidget {
     background-color: #FFFFFF;
     border: 1px solid #E5E9F0;

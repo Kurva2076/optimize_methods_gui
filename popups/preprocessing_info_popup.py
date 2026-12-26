@@ -1,7 +1,7 @@
 from typing import Any
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QApplication, QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from popups.base import BasePopup
 
@@ -256,3 +256,36 @@ class PreprocessingInfoPopup(BasePopup):
                 background: #F8FAFC;
             }
         """)
+        application = QApplication.instance()
+        if application is not None and application.property('studioTheme') == 'dark':
+            self.setStyleSheet(self.styleSheet() + """
+                QLabel#popupTitle, QLabel#infoFileName, QLabel#infoMetricValue,
+                QLabel#infoSectionTitle, QLabel#infoFilterName, QLabel#infoRemoved,
+                QLabel#infoHelpTitle {
+                    color: #E6EDF7;
+                }
+                QLabel#popupSubtitle, QLabel#infoMetricTitle, QLabel#infoTableHeader,
+                QLabel#infoIndex, QLabel#infoRemaining, QLabel#infoElapsed,
+                QLabel#infoHelpText, QLabel#infoMuted {
+                    color: #9BAAC0;
+                }
+                QFrame#infoSummaryCard, QFrame#infoFiltersCard, QFrame#infoCell {
+                    background: #0F192A;
+                    border-color: #263752;
+                }
+                QFrame#infoCellHeader {
+                    background: #162238;
+                }
+                QFrame#infoHelpCard {
+                    background: #111B2E;
+                    border-color: #263752;
+                }
+                QPushButton#secondaryButton {
+                    background: #18263C;
+                    color: #D8E2F0;
+                    border-color: #344762;
+                }
+                QPushButton#secondaryButton:hover {
+                    background: #22344F;
+                }
+            """)

@@ -960,7 +960,7 @@ class PointCloudViewerDialog(QDialog):
         self.filename_label.setWordWrap(True)
         self.points_label = QLabel('—')
         self.points_label.setObjectName('viewerMeta')
-        self.range_label = QLabel('Перетащите XYZ, TXT, PTS, LAS или LAZ в окно')
+        self.range_label = QLabel('Перетащите XYZ, TXT, PTS, LAS, LAZ или NPY в окно')
         self.range_label.setObjectName('viewerMeta')
         self.range_label.setWordWrap(True)
         self.load_all_points = QCheckBox('Загружать все точки без ограничения')
@@ -1200,7 +1200,7 @@ class PointCloudViewerDialog(QDialog):
             self,
             'Выберите облако точек',
             start_directory,
-            'Облака точек (*.xyz *.txt *.pts *.las *.laz);;Все файлы (*)',
+            'Облака точек (*.xyz *.txt *.pts *.las *.laz *.npy);;Все файлы (*)',
         )
         if selected:
             self.load_file(Path(selected))
@@ -1229,7 +1229,7 @@ class PointCloudViewerDialog(QDialog):
             QMessageBox.warning(
                 self,
                 'Неподдерживаемый формат',
-                'Выберите XYZ, TXT, PTS, LAS или LAZ.',
+                'Выберите XYZ, TXT, PTS, LAS, LAZ или NPY.',
             )
             return
 
@@ -1258,8 +1258,9 @@ class PointCloudViewerDialog(QDialog):
         worker.loaded.connect(thread.quit)
         worker.failed.connect(thread.quit)
         worker.cancelled.connect(thread.quit)
-        thread.finished.connect(worker.deleteLater)
-        thread.finished.connect(thread.deleteLater)
+        worker.loaded.connect(worker.deleteLater)
+        worker.failed.connect(worker.deleteLater)
+        worker.cancelled.connect(worker.deleteLater)
         thread.finished.connect(self._load_thread_finished)
         self._thread = thread
         self._worker = worker
@@ -1715,6 +1716,10 @@ class PointCloudViewerDialog(QDialog):
 
     @Slot()
     def _load_thread_finished(self) -> None:
+        # Дождаться удаления Python-объектов рабочего потока до уничтожения QThread.
+        if self._thread is not None:
+            self._thread.wait()
+            self._thread.deleteLater()
         self._thread = None
         self._worker = None
         self.open_button.setEnabled(True)

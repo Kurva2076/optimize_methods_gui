@@ -1,0 +1,22 @@
+{
+  "target": "noise",
+  "features": "xyz_hag",
+  "target_ids": [
+    7,
+    18
+  ],
+  "patch_points": 16384,
+  "seed": 42,
+  "threshold": 0.24,
+  "params": {
+    "lr": 0.00181,
+    "weight_decay": 2.1e-05,
+    "dropout": 0.389,
+    "batch_size": 3,
+    "n_sa_layers": 2,
+    "n_points_l0": 3786,
+    "radius_l0": 0.076,
+    "nsample": 54,
+    "use_MSG": true
+  }
+}
