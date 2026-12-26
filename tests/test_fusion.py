@@ -257,3 +257,155 @@ def test_selection_survives_dataset_change_and_report_reordering(studio, wait_fo
     report.write_text(json.dumps({"scenes": scenes}))
     refresh(0)
     page.deleteLater()
+
+
+def test_prediction_replacement_updates_full_resolution_scores(studio, wait_for_ui):
+    context, folder = studio
+    output = context.project_root / 'tests'
+    output.mkdir()
+    scene = folder / 'large.npy'
+    points = 250_001
+    data = np.zeros((points, 4), dtype=np.float32)
+    data[:, 0] = 2
+    data[:, 1] = np.arange(points)
+    np.save(scene, data)
+    report = {
+        'model': {'target': 'ground'},
+        'scenes': [
+            {'scene': scene.name, 'path': str(scene), 'confusion': [[0, 0], [points, 0]], 'f1': 0},
+            {'scene': 'other.npy', 'confusion': [[1, 0], [0, 3]], 'f1': 1},
+        ],
+    }
+    source = output / 'scenes__run.json'
+    source.write_text(json.dumps(report))
+    pred = output / 'large__run.npy'
+    np.save(pred, np.zeros(points, dtype=np.uint8))
+    page = AdvancedTestingPage(context)
+    wait_for_ui(lambda: page._prediction is not None)
+    assert 'F1 0.0000' in page.metrics.text()
+    np.save(pred, np.ones(points, dtype=np.uint8))
+    page._rescan()
+    wait_for_ui(lambda: page._prediction is not None)
+    assert page.canvas.cloud.rendered_count == 250_000
+    assert page.confusion.item(1, 1).text() == '250 001'
+    assert page.scene_model.index(0, 2).data() == '1.0000'
+    assert page.scene_model.index(0, 3).data() == 'NPY'
+    assert page.scene_model.index(1, 3).data() == 'JSON'
+    assert 'IoU 1.0000' in page.metrics.text()
+    assert 'расходится с отчётом' in page.metrics.text()
+    assert 'F1 0.0000' in page.overall_metrics.text()
+    assert json.loads(source.read_text()) == report
+    page.deleteLater()
+
+
+def test_report_summary_stays_consistent_across_two_replaced_predictions(studio, wait_for_ui):
+    context, folder = studio
+    output = context.project_root / 'tests'
+    output.mkdir()
+    rows = []
+    for i in [1, 2]:
+        scene = folder / f'{i:03}_cleaned.npy'
+        np.save(output / f'{scene.stem}__qa.npy', np.ones(20 + i, dtype=np.uint8))
+        rows.append({'scene': scene.name, 'path': str(scene), 'f1': 0, 'confusion': [[0, 0], [20 + i, 0]]})
+    report = {'model': {'target': 'ground'}, 'scenes': rows}
+    (output / 'scenes__qa.json').write_text(json.dumps(report))
+    page = AdvancedTestingPage(context)
+    for action in (lambda: None, lambda: page.result_scene.setCurrentIndex(1), page._rescan):
+        action()
+        wait_for_ui(lambda: not context.index.busy and not page._preview.busy and page._prediction is not None)
+        assert 'Модель отчёта (JSON)' in page.overall_metrics.text()
+        assert 'Все сцены: IoU 0.0000 · F1 0.0000' in page.overall_metrics.text()
+        assert 'расходится с отчётом' in page.metrics.text()
+        assert 'Пересчёт по NPY' in page.metrics.text()
+        assert 'F1 1.0000' in page.metrics.text()
+        row = page.result_scene.currentIndex()
+        assert page.scene_model.index(row, 2).data() == '1.0000'
+        assert page.scene_model.index(row, 3).data() == 'NPY'
+        assert page.current_result == report
+    page.deleteLater()
+
+
+def test_external_report_identifies_model_independently_of_launch_selection(studio, wait_for_ui):
+    context, folder = studio
+    external = folder.parent / 'Прогоны вне проекта'
+    run = external / 'roof'
+    output = run / 'pred'
+    output.mkdir(parents=True)
+    checkpoint = run / 'best_model.pt'
+    checkpoint.touch()
+    (run / 'best.json').write_text('{}')
+    scene = folder / '001_cleaned.npy'
+    report = output / 'scenes__qa.json'
+    report.write_text(json.dumps({
+        'model': {'target': 'building', 'checkpoint': str(checkpoint)},
+        'scenes': [{'path': str(scene), 'scene': scene.name}],
+    }))
+    context.link_runs(external)
+    page = AdvancedTestingPage(context)
+    wait_for_ui(lambda: page.canvas.cloud is not None)
+    assert page.result_list.currentItem().toolTip() == str(report)
+    assert page.model_combo.findData(str(checkpoint)) >= 0
+    page.model_combo.setCurrentIndex(page.model_combo.count() - 1)
+    assert page.overall_metrics.toolTip() == str(checkpoint)
+    assert 'roof' in page.overall_metrics.text()
+    assert 'Здания' in page.overall_metrics.text()
+    page.deleteLater()
+
+
+def test_incomplete_report_keeps_scene_interactive(studio, wait_for_ui):
+    context, folder = studio
+    output = context.project_root / 'tests'
+    output.mkdir()
+    scene = folder / '001_cleaned.npy'
+    report = {'model': {'target': 'ground'},
+              'scenes': [{'path': str(scene), 'scene': scene.name, 'f1': None, 'iou': None}]}
+    (output / 'scenes__partial.json').write_text(json.dumps(report))
+    page = AdvancedTestingPage(context)
+    wait_for_ui(lambda: page.canvas.cloud is not None)
+    assert 'Чтение' not in page.overall_metrics.text()
+    assert 'F1 —' in page.metrics.text()
+    assert page.scene_model.index(0, 2).data() == '—'
+    assert 'Нет прогноза' in page.legend.text()
+    np.save(output / '001_cleaned__partial.npy', np.ones(21, dtype=np.uint8))
+    page._rescan()
+    wait_for_ui(lambda: page._prediction is not None)
+    assert 'F1 1.0000' in page.metrics.text()
+    assert page.scene_model.index(0, 2).data() == '1.0000'
+    assert page.scene_model.index(0, 3).data() == 'NPY'
+    assert 'F1 —' in page.overall_metrics.text()
+    assert page.current_result == report
+    page.deleteLater()
+
+
+def test_visual_mode_and_unrelated_changes_preserve_camera(studio, wait_for_ui):
+    context, folder = studio
+    output = context.project_root / 'tests'
+    output.mkdir()
+    scene = folder / '001_cleaned.npy'
+    report = {'model': {'target': 'ground'}, 'scenes': [{'scene': scene.name, 'path': str(scene)}]}
+    (output / 'scenes__run.json').write_text(json.dumps(report))
+    np.save(output / '001_cleaned__run.npy', np.ones(21))
+    page = AdvancedTestingPage(context)
+    wait_for_ui(lambda: page._prediction is not None)
+    canvas = page.canvas
+    canvas.set_view('top')
+    canvas.distance /= 4
+    canvas.target[:] = [2, 4, 8]
+
+    def pose():
+        return canvas.yaw, canvas.pitch, canvas.distance, tuple(canvas.target)
+
+    start = pose()
+    for mode in ('prediction', 'errors', 'classes'):
+        page.mode_buttons[mode].click()
+        assert pose() == start
+    cloud = page._cloud
+    np.save(folder / 'extra.npy', np.zeros((20, 9)))
+    context.index.refresh(force=True)
+    wait_for_ui(lambda: not context.index.busy and not page._preview.busy)
+    assert page._cloud is cloud
+    assert pose() == start
+    page._rescan()
+    wait_for_ui(lambda: page._prediction is not None)
+    assert pose() == start
+    page.deleteLater()

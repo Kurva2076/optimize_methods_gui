@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -44,7 +45,7 @@ def _decimal(value: float) -> str:
     return format(Decimal(str(value)), 'f').replace('.', ',')
 
 
-def validate_fixed_params(value: object) -> dict[str, Any]:
+def validate_fixed_params(value: object, *, for_editing: bool = False) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise TypeError('конфигурация должна быть JSON-объектом')
     missing = set(FIXED_PARAM_DEFAULTS) - set(value)
@@ -63,6 +64,10 @@ def validate_fixed_params(value: object) -> dict[str, Any]:
             raise TypeError(f'{title} ({key}): ожидается число')
         if isinstance(default, int) and not isinstance(raw, int):
             raise TypeError(f'{title} ({key}): ожидается целое число')
+        # Старые прогоны могли использовать другой диапазон вещественных
+        # значений. Показываем их без округления, но не допускаем к запуску.
+        if for_editing and isinstance(default, float) and math.isfinite(raw):
+            continue
         if not minimum <= raw <= maximum:
             raise ValueError(f'{title} ({key}): допустимо от {_decimal(minimum)} до {_decimal(maximum)}')
     for key, (title, default, choices) in CHOICES.items():
@@ -73,7 +78,7 @@ def validate_fixed_params(value: object) -> dict[str, Any]:
 
 def best_configuration(runs: Path, target: str, features: str):
     """Брать один реальный набор с лучшим F1 для того же класса и признаков."""
-    best = None
+    best = fallback = None
     for path in sorted(runs.glob('*/best.json')):
         try:
             data = json.loads(path.read_text(encoding='utf-8-sig'))
@@ -84,11 +89,18 @@ def best_configuration(runs: Path, target: str, features: str):
             score = data.get('f1')
             if type(score) not in (int, float) or not 0 <= score <= 1:
                 continue
-            if best is None or score > best[0]:
-                best = (score, path.parent.name, validate_fixed_params(data.get('params')))
+            params = validate_fixed_params(data.get('params'), for_editing=True)
+            try:
+                validate_fixed_params(params)
+            except ValueError:
+                if fallback is None or score > fallback[0]:
+                    fallback = (score, path.parent.name, params)
+            else:
+                if best is None or score > best[0]:
+                    best = (score, path.parent.name, params)
         except (ValueError, TypeError, OSError):
             continue
-    return best
+    return best or fallback
 
 
 class _Choice(QWidget):
@@ -154,6 +166,8 @@ class HyperparameterEditor(QFrame):
             field = QSpinBox() if isinstance(default, int) else QLineEdit()
             if isinstance(field, QSpinBox):
                 field.setRange(minimum, maximum)
+            else:
+                field.textEdited.connect(self._update_warning)
             field.setAccessibleName(title)
             hint = f'{_decimal(minimum)} – {_decimal(maximum)}'
             if key == 'radius_l0':
@@ -191,11 +205,20 @@ class HyperparameterEditor(QFrame):
         self.set_parameters(FIXED_PARAM_DEFAULTS)
 
     def set_source(self, text: str) -> None:
+        self._source = text
+        self._update_warning()
+
+    def _update_warning(self) -> None:
+        text = self._source
+        try:
+            self.parameters()
+        except (ValueError, TypeError) as error:
+            text = f'{text}\nПеред запуском исправьте поле. {error}'.strip()
         self.source.setText(text)
         self.source.setVisible(bool(text))
 
     def set_parameters(self, params: dict, source: str = '') -> None:
-        for key, value in validate_fixed_params(params).items():
+        for key, value in validate_fixed_params(params, for_editing=True).items():
             field = self.fields[key]
             if isinstance(field, QLineEdit):
                 field.setText(_decimal(value))

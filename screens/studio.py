@@ -504,6 +504,7 @@ class DatasetsPage(StudioPage):
         self._snapshot = None
         self._preferred_folder = None
         self._selected_info = None
+        self._force_preview = False
         self._validate = LatestRead(self)
         self._validate.ready.connect(self._validated)
         self._validate.failed.connect(self._validation_error)
@@ -567,10 +568,13 @@ class DatasetsPage(StudioPage):
         self.refresh()
 
     def _rescan(self):
+        # При замене NPY могут сохраниться и размер, и время изменения.
+        self._force_preview = True
         self.context.index.refresh(force=True)
         self.dataset_title.setText('Обновление списка…')
 
     def _index_error(self, error):
+        self._force_preview = False
         self.dataset_title.setText('Не удалось обновить список')
         self.dataset_path.setText(error)
 
@@ -582,6 +586,11 @@ class DatasetsPage(StudioPage):
         if self.parentWidget() is not None and self.isHidden():
             return
         snapshot = self.context.index.snapshot
+        if self._force_preview and not self.context.index.busy:
+            self._force_preview = False
+            self._selected_info = None
+            if self._snapshot is snapshot and not self._preferred_folder:
+                self.scene_selected(self.scene_table.currentIndex())
         if self._snapshot is snapshot and (not self._preferred_folder or self.context.index.busy):
             if not self.context.index.busy:
                 self.dataset_title.setText(self.selected_dataset.path.name if self.selected_dataset else 'Датасеты не найдены')
@@ -648,9 +657,9 @@ class DatasetsPage(StudioPage):
         offset = scroll.value()
         self.scene_model.replace(visible)
         if visible:
-            row = next((i for i, scene in enumerate(visible) if scene.path == self.selected_scene), 0)
-            self.scene_table.setCurrentIndex(self.scene_model.index(row, 0))
-            if row:
+            row = next((i for i, scene in enumerate(visible) if scene.path == self.selected_scene), None)
+            self.scene_table.setCurrentIndex(self.scene_model.index(row or 0, 0))
+            if row is not None:
                 scroll.setValue(offset)
         else:
             self.clear_preview()

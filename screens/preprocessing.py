@@ -422,9 +422,7 @@ class PreprocessingScreen(BaseScreen):
         self._time_items.clear()
         self.file_table.setRowCount(0)
         self._update_count()
-        self.preprocessing_info.clear()
-        self.additional_info_button.setEnabled(False)
-        self.progress_bar.setValue(0)
+        self._reset_results()
         self.progress_bar.setFormat('Подготовка списка…')
         self.status_title.setText('Подготовка списка файлов…')
         self.status_desc.setText('Поиск файлов XYZ и чтение размеров.')
@@ -458,6 +456,8 @@ class PreprocessingScreen(BaseScreen):
     def load_output_directory(self, directory: str) -> None:
         if self.is_busy():
             return
+        if self._files and self.output_dir != directory:
+            self._reset_results()
         self.output_dir = directory
         self.output_label.setText(directory)
         self.output_label.setToolTip(directory)
@@ -472,7 +472,24 @@ class PreprocessingScreen(BaseScreen):
             return
         item = self._time_items.pop(file_path)
         self.file_table.removeRow(item.row())
+        if self._files:
+            self._reset_results()
         self._update_count()
+
+    def _reset_results(self) -> None:
+        """Сводка и статистика относятся к конкретному списку и папке назначения."""
+        self._files = ()
+        self.preprocessing_info.clear()
+        self._errors.clear()
+        self._reused = 0
+        for item in self._time_items.values():
+            item.setText('—')
+            item.setToolTip('')
+        self.additional_info_button.setEnabled(False)
+        self.progress_bar.setValue(0)
+        self.progress_bar.setFormat('Ожидание: %p%')
+        self.status_title.setText('Ожидает запуска')
+        self.status_desc.setText('Проверьте параметры сохранения и запустите оптимизацию.')
 
     def _update_count(self) -> None:
         self.files_count_label.setText(f'Выбранные файлы ({len(self._time_items)})')
@@ -582,16 +599,9 @@ class PreprocessingScreen(BaseScreen):
             return
 
         self._set_controls_enabled(False)
+        self._reset_results()
         self._files = tuple(self._time_items)
-        self.preprocessing_info.clear()
-        self._errors.clear()
-        self._reused = 0
-        for item in self._time_items.values():
-            item.setText('—')
-            item.setToolTip('')
-        self.additional_info_button.setEnabled(False)
         self._show_progress()
-        self.progress_bar.setValue(0)
         self.progress_bar.setFormat('Обработка: %p%')
         self.rotation_angle = 0
         self.status_icon_label.set_angle(0)
@@ -632,8 +642,7 @@ class PreprocessingScreen(BaseScreen):
         self._flush_timer.stop()
         for result, elapsed, reused in self._pending:
             item = self._time_items[result.input_path]
-            if result.success:
-                self.preprocessing_info.append(dict(result.to_dict(), reused=reused))
+            self.preprocessing_info.append(dict(result.to_dict(), reused=reused))
             if reused:
                 self._reused += 1
                 item.setText('Проверено')
@@ -646,13 +655,18 @@ class PreprocessingScreen(BaseScreen):
         self._pending.clear()
         self._show_progress()
 
-    def _show_progress(self) -> None:
-        saved = len(self.preprocessing_info) - self._reused
-        done = saved + len(self._errors) + self._reused
-        total = len(self._files)
-        message = f'Обработано {done} из {total} · Сохранено {saved} · Ошибок {len(self._errors)}'
+    def _progress_summary(self) -> str:
+        done = len(self.preprocessing_info)
+        saved = done - len(self._errors) - self._reused
+        message = f'Обработано {done} из {len(self._files)} · Сохранено {saved} · Ошибок {len(self._errors)}'
         if self._reused:
             message += f' · Уже готово {self._reused}'
+        return message
+
+    def _show_progress(self) -> None:
+        done = len(self.preprocessing_info)
+        total = len(self._files)
+        message = self._progress_summary()
         if done < total:
             self.status_title.setText('Идёт обработка…')
             name = self._files[done].name
@@ -666,6 +680,9 @@ class PreprocessingScreen(BaseScreen):
         if not self.preprocessing_info:
             return
         row = self.file_table.currentRow()
+        if row >= len(self.preprocessing_info):
+            self._show_message(QMessageBox.Icon.Information, 'Статистика', 'Обработка этого файла не завершена.')
+            return
         current = self.file_table.item(row, 0) if row >= 0 else None
         popup = PreprocessingInfoPopup(
             self.preprocessing_info, self, selected=current.text() if current else ''
@@ -733,11 +750,13 @@ class PreprocessingScreen(BaseScreen):
         self._end_processing()
         self.progress_bar.setFormat('Ошибка обработки')
         self.status_title.setText('Обработка остановлена')
+        # После остановки нет «следующего» файла. Причина остаётся на экране
+        # и после закрытия диалога, и при возвращении с другой вкладки.
+        self.status_desc.setText(f'{self._progress_summary()}\n{error}')
         if not self.isVisible():
-            self.status_desc.setText(f'{error}\n{self.status_desc.text()}')
             return
         self._show_message(
             QMessageBox.Icon.Critical,
             'Ошибка оптимизации',
-            f'{error}\n\n{self.status_desc.text()}\nПапка результатов:\n{self.output_dir}',
+            f'{self.status_desc.text()}\nПапка результатов:\n{self.output_dir}',
         )

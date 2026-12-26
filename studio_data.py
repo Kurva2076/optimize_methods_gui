@@ -350,12 +350,27 @@ def _model_metadata(
     return target, features, score
 
 
-def scan_artifacts(root: str | Path, *, include_bundled: bool = False) -> list[ArtifactInfo]:
+def _run_files(directory: Path, *, custom: bool):
+    if not custom:
+        yield from directory.rglob('*')
+        return
+    # Пользователь может выбрать даже домашнюю папку. Читаем только прогоны и сводки.
+    for name in ('report.md', 'run_all.log'):
+        yield directory / name
+    markers = ('best.json', 'study.db', 'trials.csv', 'best_model.pt', 'studio.json')
+    for folder in directory.glob('*'):
+        if folder.is_dir() and any((folder / name).is_file() for name in markers):
+            yield from folder.rglob('*')
+
+
+def scan_artifacts(
+    root: str | Path, *, include_bundled: bool = False, extra_runs: Iterable[Path] = (),
+) -> list[ArtifactInfo]:
     """Один обход каталогов. Совпадающие имена в разных папках не являются дублями."""
     project = Path(root).expanduser().resolve()
     artifacts: list[ArtifactInfo] = []
     trials: dict[Path, dict[int, dict[str, str]]] = {}
-    runs_root = project / 'runs'
+    roots = (project / 'runs', *extra_runs)
     categories = {'.md': 'Документы', '.pt': 'Модели', '.log': 'Логи'}
 
     def add(path: Path, run: str, relative: Path, source: str = 'Прогон') -> None:
@@ -371,21 +386,34 @@ def scan_artifacts(root: str | Path, *, include_bundled: bool = False) -> list[A
             path, category, run, source, target, features, f1, stat.st_size, stat.st_mtime_ns, relative,
         ))
 
-    for path in sorted(runs_root.rglob('*')):
-        if path.suffix.lower() not in categories:
-            continue
-        parts = path.relative_to(runs_root).parts
-        run = parts[0] if len(parts) > 1 else 'Сводный отчёт'
-        relative = Path(*parts[1:]) if len(parts) > 1 else Path(path.name)
-        # write_best копирует веса лучшего trial в корень прогона.
-        if path.name == 'best.pt' and len(parts) == 3 and parts[1].startswith('trial_'):
-            final = runs_root / run / 'best_model.pt'
-            try:
-                if final.is_file() and filecmp.cmp(path, final, shallow=False):
-                    continue
-            except OSError:
-                pass  # Во время записи не скрывать потенциально уникальный файл.
-        add(path, run, relative)
+    duplicate_names = set()
+    if len(roots) > 1:
+        seen = set()
+        for directory in roots:
+            names = {p.name for p in directory.glob('*') if p.is_dir()}
+            duplicate_names.update(seen & names)
+            seen.update(names)
+    for runs_root in roots:
+        subroots = [r for r in roots if r != runs_root and r.is_relative_to(runs_root)]
+        for path in sorted(_run_files(runs_root, custom=runs_root != roots[0])):
+            if any(path.is_relative_to(nested) for nested in subroots):
+                continue
+            if path.suffix.lower() not in categories:
+                continue
+            parts = path.relative_to(runs_root).parts
+            run = parts[0] if len(parts) > 1 else 'Сводный отчёт'
+            relative = Path(*parts[1:]) if len(parts) > 1 else Path(path.name)
+            # write_best копирует веса лучшего trial в корень прогона.
+            if path.name == 'best.pt' and len(parts) == 3 and parts[1].startswith('trial_'):
+                final = runs_root / run / 'best_model.pt'
+                try:
+                    if final.is_file() and filecmp.cmp(path, final, shallow=False):
+                        continue
+                except OSError:
+                    pass  # Во время записи не скрывать потенциально уникальный файл.
+            if run in duplicate_names or (run == 'Сводный отчёт' and runs_root != roots[0]):
+                run = f'{run} · {runs_root}'
+            add(path, run, relative)
 
     for path in sorted((project / '.studio_logs').glob('*.log'), reverse=True):
         # Имена задаёт ManagedProcess._open_log, в том числе для запусков без runs/.
@@ -401,9 +429,16 @@ def scan_artifacts(root: str | Path, *, include_bundled: bool = False) -> list[A
 
 
 def read_text_preview(path: Path, limit: int = 200_000) -> str:
+    """Ограничить размер предпросмотра, сохранив итог работы и конец лога."""
     try:
-        with path.open(encoding='utf-8', errors='replace') as stream:
-            return stream.read(limit)
+        with path.open('rb') as stream:
+            data = stream.read(limit + 1)
+            if len(data) <= limit:
+                return data.decode('utf-8', errors='replace')
+            head = data[:limit // 2].decode('utf-8', errors='ignore')
+            stream.seek(-(limit - limit // 2), 2)
+            tail = stream.read(limit - limit // 2).decode('utf-8', errors='ignore')
+            return f'{head}\n\n… Середина файла скрыта в предпросмотре …\n\n{tail}'
     except OSError as error:
         return f'Не удалось прочитать файл: {error}'
 

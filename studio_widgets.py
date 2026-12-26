@@ -273,7 +273,7 @@ class StudioSidebar(QFrame):
         root = self.context.project_root
         self.project_path.set_path(str(root) if root is not None else '')
         datasets = _dataset_count(root, self.context.linked_datasets)
-        runs = _run_count(root)
+        runs = sum(_run_count(folder) for folder in self.context.run_directories)
         self.buttons['datasets'].setText(f'Датасеты · {datasets}')
         self.buttons['runs'].setText(f'Запуски · {runs}')
         python = self.context.python_executable()
@@ -517,13 +517,13 @@ def _dataset_count(root: Path | None, linked=()) -> int:
         return 0
 
 
-def _run_count(root: Path | None) -> int:
-    runs = root / 'runs' if root is not None else None
-    if runs is None or not runs.is_dir():
+def _run_count(runs: Path) -> int:
+    if not runs.is_dir():
         return 0
     try:
         return sum(
-            1 for path in runs.iterdir() if path.is_dir() and (path / 'best.json').is_file()
+            1 for path in runs.iterdir() if path.is_dir()
+            and any((path / name).is_file() for name in ('best.json', 'study.db', 'trials.csv'))
         )
     except OSError:
         return 0

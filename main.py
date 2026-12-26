@@ -80,6 +80,7 @@ def main() -> None:
         arguments.output_dir,
     )
     if arguments.smoke_test:
+        from PySide6.QtCore import QThreadPool
         from fuse_scene import find_runs
         from resources import BASE_DIR
         find_runs(BASE_DIR / 'assets' / 'fusion')
@@ -88,6 +89,7 @@ def main() -> None:
                 raise FileNotFoundError(script)
         app.processEvents()
         window.close()
+        QThreadPool.globalInstance().waitForDone()
         return
     window.show()
     sys.exit(app.exec())

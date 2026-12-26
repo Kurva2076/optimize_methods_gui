@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import itertools
 import json
 import os
 import re
@@ -526,9 +525,24 @@ class LaunchDialog(QDialog):
             except (TypeError, ValueError) as error:
                 self.fixed_params.set_source(f'Не удалось восстановить параметры. {error}')
 
+    @staticmethod
+    def _options(command: list[str]):
+        """Разобрать обе формы опций argparse и сохранить исходные токены."""
+        for i, token in enumerate(command):
+            if not token.startswith('--'):
+                continue
+            flag, equals, value = token.partition('=')
+            if equals:
+                yield flag, value, [token]
+            elif i + 1 < len(command) and not command[i + 1].startswith('--'):
+                yield flag, command[i + 1], command[i:i + 2]
+            else:
+                yield flag, '', [token]
+
     def restore_command(self, command: list[str]) -> None:
         """Заполнить форму из запущенной команды Live, не выполняя её повторно."""
-        flags = {arg: val for arg, val in itertools.pairwise(command) if arg.startswith('--')}
+        options = list(self._options(command))
+        flags = {arg: val for arg, val, _ in options}
         for key in ('target', 'features', 'loss'):
             if f'--{key}' in flags:
                 getattr(self, key).setCurrentText(flags[f'--{key}'])
@@ -550,9 +564,9 @@ class LaunchDialog(QDialog):
         self.equibatch.setChecked('--equibatch' in command)
         self.amp.setChecked('--amp' in command)
         self.extra_args.setText(format_command([
-            part for flag, value in flags.items()
+            part for flag, _, tokens in options
             if flag in ('--boundary-patch-fraction', '--boundary-weight', '--boundary-radius', '--boundary-space')
-            for part in (flag, value)
+            for part in tokens
         ]))
         if '--fixed-params' in flags:
             path = self._project_path(flags['--fixed-params'])
@@ -681,16 +695,13 @@ class LaunchDialog(QDialog):
         return result
 
     def _expected_compatibility(self) -> dict[str, object]:
-        extras = parse_extra_arguments(self.extra_args.text())
+        extras = {key: value for key, value, _ in self._options(parse_extra_arguments(self.extra_args.text()))}
 
         def option(flag: str, default: str) -> str:
-            try:
-                index = extras.index(flag)
-            except ValueError:
-                return default
-            if index + 1 >= len(extras) or extras[index + 1].startswith('--'):
+            value = extras.get(flag, default)
+            if not value:
                 raise ValueError(f'после {flag} нужно значение')
-            return extras[index + 1]
+            return value
 
         boundary_fraction = float(option('--boundary-patch-fraction', '0'))
         boundary_weight = float(option('--boundary-weight', '1'))
@@ -847,6 +858,7 @@ class LaunchDialog(QDialog):
             root,
         )
         self._configure_environment(process)
+        self.context.link_runs(runs)
         process.start()
         QTimer.singleShot(1200, self, lambda: self._write_launch_metadata(command))
         self.process_started.emit(process)
@@ -888,7 +900,9 @@ class TestModelDialog(QDialog):
             context.project_root / 'tests' if context.project_root is not None else Path()
         )
         self.output = PathField(str(default_out))
-        self.tag = QLineEdit('gui')
+
+        self.tag = QLineEdit(self._new_tag())
+        self.tag.setToolTip('Для повторного теста очистите поле, чтобы получить новый тег.')
         form.addRow('Модель', self.checkpoint)
         form.addRow('Сцена', self.scene)
         form.addRow('Папка результатов', self.output)
@@ -912,7 +926,18 @@ class TestModelDialog(QDialog):
         root.addLayout(buttons)
         for field in (self.checkpoint, self.scene, self.output):
             field.changed.connect(self._update_command)
-        self.tag.textChanged.connect(self._update_command)
+        self.tag.textChanged.connect(self._tag_changed)
+        self._update_command()
+
+    def _new_tag(self) -> str:
+        from predict_scene import prediction_tag
+
+        self._auto_tag = prediction_tag()
+        return self._auto_tag
+
+    def _tag_changed(self, value: str) -> None:
+        if not value:
+            self.tag.setPlaceholderText(self._new_tag())
         self._update_command()
 
     def command(self) -> list[str]:
@@ -920,25 +945,36 @@ class TestModelDialog(QDialog):
         python = self.context.python_executable()
         if root is None or python is None:
             return []
+
+        def project_path(field: PathField) -> str:
+            return str(root / Path(field.text()).expanduser()) if field.text() else ''
+
         return [
             str(python),
             str(BASE_DIR / 'predict_scene.py'),
             '--checkpoint',
-            self.checkpoint.text(),
+            project_path(self.checkpoint),
             '--scene',
-            self.scene.text(),
+            project_path(self.scene),
             '--out-dir',
-            self.output.text(),
+            project_path(self.output),
             '--tag',
-            self.tag.text().strip() or 'gui',
+            self.tag.text() or self._auto_tag,
         ]
 
     def _update_command(self, *_args) -> None:
-        self.command_preview.setPlainText(format_command(self.command()))
+        try:
+            self.command_preview.setPlainText(format_command(self.command()))
+        except RuntimeError as error:
+            self.command_preview.setPlainText(str(error))
 
     def _start(self) -> None:
         root = self.context.project_root
-        command = self.command()
+        try:
+            command = self.command()
+        except RuntimeError as error:
+            QMessageBox.warning(self, 'Проверьте пути', str(error))
+            return
         if root is None:
             QMessageBox.warning(self, 'Проект не выбран', 'Сначала выберите проект.')
             return
@@ -949,14 +985,22 @@ class TestModelDialog(QDialog):
                 'Создайте .venv311 с помощью run_all.cmd перед запуском теста.',
             )
             return
-        for label, value in (
-            ('Модель', self.checkpoint.text()),
-            ('Сцена', self.scene.text()),
-        ):
-            if not Path(value).expanduser().is_file():
-                QMessageBox.warning(self, f'{label} не найдена', value)
-                return
-        Path(self.output.text()).expanduser().mkdir(parents=True, exist_ok=True)
+        from predict_scene import check_prediction_paths
+
+        fields = dict(zip(command[2::2], command[3::2]))
+        try:
+            for label, key in (('Модель', '--checkpoint'), ('Сцена', '--scene')):
+                if not Path(fields[key]).is_file():
+                    QMessageBox.warning(self, f'{label} не найдена', fields[key])
+                    return
+            if not fields['--out-dir']:
+                raise ValueError('Укажите папку результатов.')
+            output = Path(fields['--out-dir'])
+            check_prediction_paths(output, [Path(fields['--scene'])], fields['--tag'])
+            output.mkdir(parents=True, exist_ok=True)
+        except (OSError, ValueError) as error:
+            QMessageBox.warning(self, 'Невозможно сохранить результаты', str(error))
+            return
         process = self.context.processes.create(
             f'test:{Path(self.scene.text()).stem}',
             command[0],

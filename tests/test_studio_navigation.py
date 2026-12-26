@@ -164,3 +164,55 @@ def test_navigation_during_processing_keeps_input_locked(tmp_path, monkeypatch, 
         window.deleteLater()
         app.processEvents()
     assert not messages
+
+
+def test_dataset_forced_rescan_same_timestamp_and_size(tmp_path, wait_for_ui):
+    from screens.studio import DatasetsPage
+
+    app = QApplication.instance() or QApplication([])
+    folder = project(tmp_path)
+    context = StudioContext(settings=QSettings(str(tmp_path / 'test.ini'), QSettings.Format.IniFormat))
+    context.set_project(tmp_path)
+    page = DatasetsPage(context)
+    page.refresh()
+    wait_for_ui(lambda: page.canvas.cloud is not None and page._preview_thread is None)
+    path = folder / '0_cleaned.npy'
+    stat = path.stat()
+    arr = np.load(path)
+    arr[:, 0] = 6
+    np.save(path, arr)
+    os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    page._rescan()
+    wait_for_ui(lambda: not context.index.busy and page._preview_thread is None)
+    assert np.all(page.canvas.cloud.classes == 6)
+    page.deleteLater()
+    app.processEvents()
+
+
+def test_dataset_first_row_selection_does_not_reset_scroll(tmp_path, wait_for_ui):
+    from screens.studio import DatasetsPage
+
+    app = QApplication.instance() or QApplication([])
+    folder = project(tmp_path)
+    for i in range(100):
+        np.save(folder / f'more_{i}.npy', np.zeros((2, 4)))
+    context = StudioContext(settings=QSettings(str(tmp_path / 'test.ini'), QSettings.Format.IniFormat))
+    context.set_project(tmp_path)
+    page = DatasetsPage(context)
+    page.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+    page.resize(1180, 680)
+    page.show()
+    page.refresh()
+    wait_for_ui(lambda: page.canvas.cloud is not None and page._preview_thread is None)
+    bar = page.scene_table.verticalScrollBar()
+    bar.setValue(20)
+    assert bar.value() == 20
+    np.save(folder / 'z.npy', np.zeros((2, 4)))
+    page._rescan()
+    wait_for_ui(lambda: not context.index.busy and page._preview_thread is None)
+    app.processEvents()
+    assert page.scene_table.currentIndex().row() == 0
+    assert bar.value() == 20
+    page.close()
+    page.deleteLater()
+    app.processEvents()

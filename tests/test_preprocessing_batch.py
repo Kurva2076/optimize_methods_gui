@@ -251,3 +251,123 @@ def test_legacy_journal_still_reuses_verified_output(tmp_path):
     entries, errors = _process([file], output, True)
     assert not errors and entries[0][1]
     assert entries[0][0].input_points is None
+
+
+def test_journal_failure_after_export_counts_saved_file(tmp_path, wait_for_ui):
+    import sqlite3
+    from contextlib import closing
+
+    app = QApplication.instance() or QApplication([])
+    inputs, output = tmp_path / 'input', tmp_path / 'output'
+    inputs.mkdir()
+    output.mkdir()
+    for name in ('first.xyz', 'next.xyz'):
+        _scene(inputs / name)
+    # Отказ до вставки записи срабатывает на всех ОС, в том числе у администратора.
+    with closing(sqlite3.connect(output / '.pointcloud-progress.sqlite')) as db:
+        db.execute('CREATE TABLE completed(name TEXT PRIMARY KEY, version TEXT, source BLOB, output BLOB, details TEXT)')
+        db.execute("CREATE TRIGGER blocked BEFORE INSERT ON completed BEGIN SELECT RAISE(ABORT, 'readonly'); END")
+        db.commit()
+
+    screen = PreprocessingScreen()
+    screen.load_directory(str(inputs))
+    screen.load_output_directory(str(output))
+    wait_for_ui(lambda: not screen._preparing)
+    screen.resume_box.setChecked(True)
+    screen.start_optimization()
+    wait_for_ui(lambda: screen._thread is None)
+    assert np.load(output / 'first_cleaned.npy', allow_pickle=False).shape[1] == 9
+    assert not (output / 'next_cleaned.npy').exists()
+    assert screen.status_title.text() == 'Обработка остановлена'
+    message = screen.status_desc.text()
+    assert 'Обработано 1 из 2 · Сохранено 1' in message
+    assert 'first_cleaned.npy' in message and 'журнал' in message and 'readonly' in message
+    assert 'next.xyz' not in message and screen.progress_bar.value() == 50
+    assert screen.file_table.item(1, 3).text() == '—'
+    screen.deleteLater()
+    app.processEvents()
+
+
+def test_statistics_selects_failed_file_and_shows_its_error(tmp_path, wait_for_ui, monkeypatch):
+    app = QApplication.instance() or QApplication([])
+    inputs = tmp_path / 'input'
+    inputs.mkdir()
+    _scene(inputs / 'a.xyz')
+    (inputs / 'b.xyz').write_text('broken')
+    screen = PreprocessingScreen()
+    screen.load_directory(str(inputs))
+    screen.load_output_directory(str(tmp_path / 'output'))
+    wait_for_ui(lambda: not screen._preparing)
+    screen.start_optimization()
+    wait_for_ui(lambda: screen._thread is None)
+    assert 'Обработано 2 из 2 · Сохранено 1 · Ошибок 1' in screen.status_desc.text()
+    displayed = []
+
+    def inspect(popup):
+        displayed.append((popup.findChild(QLabel, 'infoFileName').text(),
+                          popup.findChild(QLabel, 'infoFileError').text()))
+
+    monkeypatch.setattr(PreprocessingInfoPopup, 'exec', inspect)
+    screen.file_table.setCurrentCell(1, 0)
+    screen.additional_info_button.click()
+    assert displayed == [('b.xyz', screen.file_table.item(1, 3).toolTip())]
+    screen.deleteLater()
+    app.processEvents()
+
+
+def test_output_or_selection_change_clears_previous_statistics(tmp_path, wait_for_ui):
+    app = QApplication.instance() or QApplication([])
+    inputs = tmp_path / 'input'
+    inputs.mkdir()
+    _scene(inputs / 'a.xyz')
+    (inputs / 'b.xyz').write_text('broken')
+    screen = PreprocessingScreen()
+    screen.load_directory(str(inputs))
+    screen.load_output_directory(str(tmp_path / 'output'))
+    wait_for_ui(lambda: not screen._preparing)
+    for change in ('folder', 'list'):
+        screen.start_optimization()
+        wait_for_ui(lambda: screen._thread is None)
+        assert screen.progress_bar.value() == 100
+        assert screen.additional_info_button.isEnabled()
+        assert screen.file_table.item(1, 3).toolTip()
+        if change == 'folder':
+            screen.load_output_directory(str(tmp_path / 'output2'))
+        else:
+            screen.remove_file(inputs / 'a.xyz')
+            assert screen.file_table.rowCount() == 1
+        assert screen.progress_bar.value() == 0
+        assert screen.status_title.text() == 'Ожидает запуска'
+        assert not screen.additional_info_button.isEnabled()
+        assert not screen.preprocessing_info
+        for row in range(screen.file_table.rowCount()):
+            assert screen.file_table.item(row, 3).text() == '—'
+            assert not screen.file_table.item(row, 3).toolTip()
+    assert (tmp_path / 'output' / 'a_cleaned.npy').exists()
+    screen.deleteLater()
+    app.processEvents()
+
+
+def test_read_only_journal_stops_before_replacing_existing_output(tmp_path, monkeypatch):
+    import sqlite3
+    from contextlib import closing
+
+    source = tmp_path / 'first.xyz'
+    _scene(source)
+    output = tmp_path / 'result'
+    output.mkdir()
+    existing = output / 'first_cleaned.npy'
+    existing.write_bytes(b'preserve')
+    connect = sqlite3.connect
+    with closing(connect(output / '.pointcloud-progress.sqlite')) as db:
+        db.execute('CREATE TABLE completed(name TEXT PRIMARY KEY, version TEXT, source BLOB, output BLOB, details TEXT)')
+
+    def read_only(path):
+        connection = connect(path)
+        connection.execute('PRAGMA query_only=ON')
+        return connection
+
+    monkeypatch.setattr(workers.sqlite3, 'connect', read_only)
+    results, errors = _process([source], output, True)
+    assert not results and 'Журнал продолжения' in errors[0]
+    assert existing.read_bytes() == b'preserve'

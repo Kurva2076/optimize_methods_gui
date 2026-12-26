@@ -66,6 +66,13 @@ class OptimizationWorker(QObject):
                         columns = {row[1] for row in db.execute('PRAGMA table_info(completed)')}
                         if 'details' not in columns:
                             db.execute('ALTER TABLE completed ADD COLUMN details TEXT')
+                        # Проверить право записи до первого экспорта, не изменяя строки
+                        # и не удерживая блокировку на время обработки облака.
+                        try:
+                            with db:
+                                db.execute('UPDATE completed SET details = details WHERE 0')
+                        except sqlite3.Error as error:
+                            raise OSError(f'Журнал продолжения недоступен для записи: {error}') from error
                         self._run_files(Path(tmp), db)
                 else:
                     self._run_files(Path(tmp), None)
@@ -105,14 +112,20 @@ class OptimizationWorker(QObject):
                     continue
 
             result = _process_xyz(path, staging)
+            # После replace результат уже на диске, даже если журнал недоступен.
+            self.file_processed.emit(result, time.perf_counter() - started_at, False)
             if db is not None and result.success:
                 details = {
                     key: value for key, value in vars(result).items()
                     if key not in ('input_path', 'success', 'output_path')
                 }
-                with db:
-                    db.execute(
-                        'INSERT OR REPLACE INTO completed (name, version, source, output, details) VALUES (?, ?, ?, ?, ?)',
-                        (path.name, _PIPELINE, source_hash, _digest(result.output_path), json.dumps(details)),
-                    )
-            self.file_processed.emit(result, time.perf_counter() - started_at, False)
+                try:
+                    with db:
+                        db.execute(
+                            'INSERT OR REPLACE INTO completed (name, version, source, output, details) VALUES (?, ?, ?, ?, ?)',
+                            (path.name, _PIPELINE, source_hash, _digest(result.output_path), json.dumps(details)),
+                        )
+                except (sqlite3.Error, OSError, TypeError, ValueError) as error:
+                    raise OSError(
+                        f'Файл {result.output_path.name} сохранён. Не удалось обновить журнал продолжения: {error}'
+                    ) from error

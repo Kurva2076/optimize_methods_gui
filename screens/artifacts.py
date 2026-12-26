@@ -43,6 +43,10 @@ class AdvancedArtifactsPage(StudioPage):
         self._reader = LatestRead(self)
         self._reader.ready.connect(self._loaded)
         self._reader.failed.connect(self._failed)
+        self._copy_reader = LatestRead(self)
+        self._copy_reader.ready.connect(self._copy_text)
+        self._copy_reader.failed.connect(self._copy_failed)
+        self._reload_requested = False
         self.artifacts: tuple[ArtifactInfo, ...] = ()
         self._selection: dict[str, Path] = {}
         self._current: ArtifactInfo | None = None
@@ -95,7 +99,8 @@ class AdvancedArtifactsPage(StudioPage):
         heading.addStretch()
         self.copy = QPushButton('Копировать')
         self.copy.setObjectName('secondaryButton')
-        self.copy.clicked.connect(lambda: QApplication.clipboard().setText(self._text))
+        self.copy.clicked.connect(self._copy_file)
+        self.copy.setToolTip('Копировать весь файл, включая скрытую часть предпросмотра')
         heading.addWidget(self.copy)
         self.open_file = QPushButton('Открыть файл')
         self.open_file.setObjectName('secondaryButton')
@@ -166,6 +171,7 @@ class AdvancedArtifactsPage(StudioPage):
         # отчёт в фоне, когда пользователь выбирает проект или датасет.
         if root != self._root:
             self._reader.cancel()
+            self._copy_reader.cancel()
             self._root = None
         if self.isVisible():
             self.refresh()
@@ -202,6 +208,8 @@ class AdvancedArtifactsPage(StudioPage):
             self.status.setText('Откройте проект')
             return
         index = self.context.index
+        if force:
+            self._reload_requested = True
         if force or index.snapshot.root != root:
             index.refresh(force=force)
         self._index_changed()
@@ -212,7 +220,7 @@ class AdvancedArtifactsPage(StudioPage):
             return
         if index.busy:
             self.status.setText('Обновление…')
-        elif index.snapshot.artifacts != self.artifacts:
+        elif self._reload_requested or index.snapshot.artifacts != self.artifacts:
             self._scanned(index.snapshot.artifacts)
         else:
             self.status.clear()
@@ -232,11 +240,17 @@ class AdvancedArtifactsPage(StudioPage):
         for index, name in enumerate(CATEGORIES):
             count = sum(item.category == name for item in artifacts)
             self.tabs.button(index).setText(f'{name} · {count}')
+        reload_file = self._reload_requested
+        self._reload_requested = False
         if previous != [entry for entry in artifacts if entry.category == visible]:
             self._display()
+        elif reload_file and visible != 'Модели':
+            # Внешняя замена файла может сохранить и размер, и дату изменения.
+            self._choose_file(self.tree.currentItem())
 
     def _display(self) -> None:
         self._reader.cancel()
+        self._copy_reader.cancel()
         category = CATEGORIES[self.tabs.checkedId()]
         entries = [item for item in self.artifacts if item.category == category]
         selected = self._selection.get(category)
@@ -309,6 +323,7 @@ class AdvancedArtifactsPage(StudioPage):
     def _choose_file(self, item: QTreeWidgetItem | None) -> None:
         entry = item.data(0, Qt.ItemDataRole.UserRole) if item else None
         self._reader.cancel()
+        self._copy_reader.cancel()
         self._current = entry
         self._text = ''
         self.copy.setEnabled(False)
@@ -344,6 +359,22 @@ class AdvancedArtifactsPage(StudioPage):
         else:
             self.plain.setPlainText(text)
             self.preview.setCurrentWidget(self.plain)
+            self.plain.verticalScrollBar().setValue(self.plain.verticalScrollBar().maximum())
+
+    def _copy_file(self) -> None:
+        if self._current is not None:
+            self.copy.setEnabled(False)
+            self._copy_reader.start(self._current.path.read_text, 'utf-8', 'replace')
+
+    @Slot(object)
+    def _copy_text(self, text: str) -> None:
+        QApplication.clipboard().setText(text)
+        self.copy.setEnabled(True)
+
+    @Slot(str)
+    def _copy_failed(self, error: str) -> None:
+        self.copy.setEnabled(True)
+        self._failed(error)
 
     def _open_selected(self) -> None:
         if self._current:

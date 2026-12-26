@@ -91,6 +91,26 @@ class StudioContext(QObject):
             self.index.invalidate()
         self.datasets_changed.emit()
 
+    @property
+    def _runs_key(self) -> str:
+        key = hashlib.sha256(str(self.project_root).encode()).hexdigest()
+        return f'run_directories/{key}'
+
+    @property
+    def run_directories(self) -> tuple[Path, ...]:
+        if not self.project_root:
+            return ()
+        extra = self.settings.value(self._runs_key, [], type=list)
+        paths = (Path(value) for value in extra if isinstance(value, str) and value)
+        return tuple(dict.fromkeys([self.project_root / 'runs', *paths]))
+
+    def link_runs(self, directory: Path) -> None:
+        directory = directory.resolve()
+        roots = self.run_directories
+        if roots and directory not in roots:
+            self.settings.setValue(self._runs_key, [str(p) for p in (*roots[1:], directory)])
+            self.index.invalidate()
+
     def datasets(self):
         return scan_datasets(self.project_root, self.linked_datasets) if self.project_root else []
 

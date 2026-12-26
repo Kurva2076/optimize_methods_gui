@@ -156,7 +156,8 @@ class FusionPage(StudioPage):
         preview, layout = panel()
         body.addWidget(preview, 3)
         row = QHBoxLayout()
-        row.addWidget(title_label("Результат"), 1)
+        self.result_title = title_label("Результат")
+        row.addWidget(self.result_title, 1)
         preview.setProperty("compact", True)
         self.view_method = combo()
         row.addWidget(self.view_method, 2)
@@ -390,6 +391,7 @@ class FusionPage(StudioPage):
     def clear_output(self):
         self._preview.cancel()
         self.output = None
+        self.result_title.setText("Результат")
         self.view_method.clear()
         self.view_method.hide()
         self.canvas.clear_cloud()
@@ -482,6 +484,7 @@ class FusionPage(StudioPage):
             f"Точек: {data['points']:,}   ·   Конфликтов: {data['conflicts']:,}   ·   "
             f"Без покрытия: {data['counts']['255']:,}".replace(",", " ")
         )
+        self.result_title.setText("Результат" if key == "compare" else NAMES[key])
         self.view_method.setVisible(key == "compare")
         for mode, name in METHODS:
             if key == "compare" or mode == key:

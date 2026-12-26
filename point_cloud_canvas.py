@@ -516,7 +516,7 @@ class PointCloudCanvas(QOpenGLWidget):
         self.clear_tools()
         self.update()
 
-    def set_cloud(self, cloud: PointCloudData) -> None:
+    def set_cloud(self, cloud: PointCloudData, *, preserve_camera: bool = False) -> None:
         self.cloud = cloud
         self.visible_classes = {int(value) for value in cloud.unique_classes}
         self.class_colors = {
@@ -532,8 +532,8 @@ class PointCloudCanvas(QOpenGLWidget):
         }
         extents = cloud.bounds_max - cloud.bounds_min
         self._scene_radius = max(float(np.linalg.norm(extents)) / 2.0, 1.0)
-        self.target = np.zeros(3, dtype=np.float64)
-        self.reset_camera()
+        if not preserve_camera:
+            self.reset_camera()
         self.clip_min = float(cloud.bounds_min[2])
         self.clip_max = float(cloud.bounds_max[2])
         self._points_dirty = True

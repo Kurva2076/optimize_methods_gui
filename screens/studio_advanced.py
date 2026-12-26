@@ -565,17 +565,19 @@ class AdvancedRunsPage(StudioPage):
         return selected[0] if len(selected) == 1 else None
 
     def refresh(self) -> None:
-        selected_names = {run.name for run in self.selected_runs()}
-        self.runs = scan_runs(self.context.project_root) if self.context.project_root else []
+        selected_paths = {run.path for run in self.selected_runs()}
+        roots = self.context.run_directories
+        self.runs = [run for folder in roots for run in scan_runs(self.context.project_root, folder)]
         self.run_list.blockSignals(True)
         self.run_list.clear()
         for run in self.runs:
             f1 = f'F1 {run.best_f1:.4f}' if run.best_f1 is not None else 'F1 —'
             complete = sum(row.get('state', '').upper() == 'COMPLETE' for row in run.trials)
-            item = QListWidgetItem(f'{run.name}\n{run.status} · {f1}\nTrials: {complete}/{len(run.trials)}')
+            label = run.name if run.path.parent == roots[0] else f'{run.name} · {run.path.parent}'
+            item = QListWidgetItem(f'{label}\n{run.status} · {f1}\nTrials: {complete}/{len(run.trials)}')
             item.setToolTip(str(run.path))
             self.run_list.addItem(item)
-            if run.name in selected_names:
+            if run.path in selected_paths:
                 item.setSelected(True)
         self.run_list.blockSignals(False)
         if self.runs and not self.run_list.selectedItems():
@@ -821,7 +823,7 @@ class AdvancedRunsPage(StudioPage):
         if not params:
             QMessageBox.warning(self, 'Нет параметров', 'В best.json нет params.')
             return None
-        path = root / 'runs' / f'{run.name}.params.json'
+        path = run.path.parent / f'{run.name}.params.json'
         try:
             with path.open('x', encoding='utf-8') as stream:
                 json.dump(params, stream, ensure_ascii=False, indent=2)
@@ -840,8 +842,8 @@ class AdvancedRunsPage(StudioPage):
         if run is None or root is None or python is None:
             return
         final_data = root / 'exports_final'
-        output = root / 'runs' / f'final_{run.name}'
-        params_path = root / 'runs' / '.gui_configs' / f'final-{run.name}.params.json'
+        output = run.path.parent / f'final_{run.name}'
+        params_path = run.path.parent / '.gui_configs' / f'final-{run.name}.params.json'
         if not final_data.is_dir():
             QMessageBox.warning(self, 'Нет финальных данных', f'Не найдено: {final_data}')
             return
@@ -1179,17 +1181,32 @@ class AdvancedLivePage(StudioPage):
 class ResultSceneModel(QAbstractTableModel):
     """Таблица и список сцен используют один набор данных отчёта."""
 
-    columns = ('scene', 'iou', 'f1', 'precision', 'recall', 'errors', 'not_covered')
-    headers = ('Сцена', 'IoU', 'F1', 'Precision', 'Recall', 'FP + FN', 'Не покрыто')
+    columns = ('scene', 'iou', 'f1', 'source', 'precision', 'recall', 'errors', 'not_covered')
+    headers = ('Сцена', 'IoU', 'F1', 'Источник', 'Precision', 'Recall', 'FP + FN', 'Не покрыто')
 
     def __init__(self, parent):
         super().__init__(parent)
         self.rows = []
+        self.report_rows = []
 
     def replace(self, scenes):
         self.beginResetModel()
-        self.rows = scenes
+        self.report_rows = scenes
+        self.rows = list(scenes)
         self.endResetModel()
+
+    def set_prediction_metrics(self, row, metrics):
+        original = self.report_rows[row]
+        if metrics is None and self.rows[row] is original:
+            return
+        self.rows[row] = original if metrics is None else {**original, **metrics}
+        self.dataChanged.emit(self.index(row, 1), self.index(row, len(self.columns) - 1))
+
+    @staticmethod
+    def metric_text(value):
+        if type(value) not in (int, float) or not 0 <= value <= 1:
+            return '—'
+        return f'{value:.4f}'
 
     def rowCount(self, parent=None):
         return 0 if parent is not None and parent.isValid() else len(self.rows)
@@ -1208,10 +1225,16 @@ class ResultSceneModel(QAbstractTableModel):
         key = self.columns[index.column()]
         value = scene.get(key, '')
         if role == Qt.ItemDataRole.UserRole:
-            return scene
+            return self.report_rows[index.row()]
         if role == Qt.ItemDataRole.TextAlignmentRole:
             return Qt.AlignmentFlag.AlignCenter
         if role in (Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.ToolTipRole):
+            if key == 'source':
+                if scene is self.report_rows[index.row()]:
+                    return 'JSON' if role == Qt.ItemDataRole.DisplayRole else 'Сохранённые метрики отчёта'
+                return 'NPY' if role == Qt.ItemDataRole.DisplayRole else 'Пересчитано по полному прогнозу'
+            if key in ('iou', 'f1', 'precision', 'recall'):
+                return self.metric_text(value)
             if key == 'errors':
                 matrix = scene.get('confusion')
                 try:
@@ -1289,6 +1312,7 @@ class AdvancedTestingPage(StudioPage):
         details_layout.addWidget(title_label('Метрики'))
         self.overall_metrics = QLabel('Итоговые метрики появятся после тестирования.')
         self.overall_metrics.setObjectName('infoNote')
+        self.overall_metrics.setTextFormat(Qt.TextFormat.PlainText)
         self.overall_metrics.setWordWrap(True)
         details_layout.addWidget(self.overall_metrics)
         self.result_scene = QComboBox()
@@ -1297,6 +1321,7 @@ class AdvancedTestingPage(StudioPage):
         details_layout.addWidget(self.result_scene)
         self.metrics = QLabel('Результатов пока нет.')
         self.metrics.setObjectName('runSummary')
+        self.metrics.setTextFormat(Qt.TextFormat.PlainText)
         self.metrics.setWordWrap(True)
         details_layout.addWidget(self.metrics)
         self.confusion = _metric_table(2, 2)
@@ -1349,6 +1374,7 @@ class AdvancedTestingPage(StudioPage):
         self._snapshot = None
         self._refresh_requested = False
         self._scene_selection = None
+        self._camera_scene = None
         self._wanted_model = None
         self._new_report = None
         self._report = LatestRead(self)
@@ -1398,6 +1424,7 @@ class AdvancedTestingPage(StudioPage):
             self._wanted_model = None
             self._new_report = None
             self._scene_selection = None
+            self._camera_scene = None
         previous_result = self._new_report or self.current_result_path
         previous_count = self.scene_count.value()
         previous_model = self.model_combo.currentData()
@@ -1428,26 +1455,25 @@ class AdvancedTestingPage(StudioPage):
         self.update_scene_limit()
         self.scene_count.setValue(previous_count)
         if previous and previous.root == root and previous.reports == snapshot.reports and not self._new_report:
-            if reload_result or previous.datasets != snapshot.datasets:
-                # Список отчётов тот же. Перепроверяем текущую сцену, включая
-                # привязку перенесённого файла к обновлённому датасету.
+            if reload_result and self.current_result_path:
+                # Принудительно перечитываем даже JSON с прежней датой изменения.
+                self.select_result(self.result_list.currentRow())
+            elif reload_result:
+                self._reset_cloud()
+            elif previous.datasets != snapshot.datasets:
                 scene = self.result_scene.currentData()
-                if isinstance(scene, dict):
+                if isinstance(scene, dict) and self._source_changed(previous, snapshot):
                     self._load_result_cloud(scene)
-                elif reload_result and self.current_result_path:
-                    self.select_result(self.result_list.currentRow())
-                elif not self.current_result_path:
-                    self._reset_cloud()
             return
         self._reset_result()
         self.result_list.clear()
         self.result_paths = [path for path, _ in snapshot.reports]
         for path in self.result_paths:
-            item = QListWidgetItem(
-                f'{path.parent.parent.name if path.parent.name == "pred" else path.parent.name} · '
-                f'{path.stem.removeprefix("scenes__")}'
-            )
-            item.setToolTip(str(path.relative_to(root)))
+            folder = path.parent.parent if path.parent.name == 'pred' else path.parent
+            local = root is not None and path.is_relative_to(root)
+            label = folder.name if local else str(folder)
+            item = QListWidgetItem(f'{label} · {path.stem.removeprefix("scenes__")}')
+            item.setToolTip(str(path.relative_to(root) if local else path))
             self.result_list.addItem(item)
         if self.result_paths:
             row = self.result_paths.index(previous_result) if previous_result in self.result_paths else 0
@@ -1526,6 +1552,18 @@ class AdvancedTestingPage(StudioPage):
         for button in self.mode_buttons.values():
             button.setEnabled(False)
 
+    def _source_changed(self, previous, snapshot):
+        # У перенесённой сцены проверяем и возможные одноимённые файлы.
+        if self._cloud is None:
+            return True
+        name = self._cloud.path.name
+
+        def candidates(index):
+            return [item for dataset in index.datasets for item in dataset.scenes
+                    if item.path.name == name]
+
+        return candidates(previous) != candidates(snapshot)
+
     def _reset_result(self) -> None:
         self._report.cancel()
         self._reset_cloud()
@@ -1535,6 +1573,7 @@ class AdvancedTestingPage(StudioPage):
         self.confusion.clearContents()
         self.metrics.setText('Результатов пока нет.')
         self.overall_metrics.setText('Итоговые метрики появятся после тестирования.')
+        self.overall_metrics.setToolTip('')
 
     def select_result(self, row: int) -> None:
         self._reset_result()
@@ -1547,11 +1586,21 @@ class AdvancedTestingPage(StudioPage):
 
     def _display_report(self, result_data):
         self.current_result = result_data
-        self._target = (
-            str(result_data.get('model', {}).get('target', ''))
-            if isinstance(result_data.get('model'), dict)
-            else ''
-        )
+        model = result_data.get('model')
+        model = model if isinstance(model, dict) else {}
+        self._target = str(model.get('target') or '')
+        checkpoint = str(model.get('checkpoint') or '')
+        self.overall_metrics.setToolTip(checkpoint)
+        name = TARGET_TITLES.get(self._target, self._target)
+        if checkpoint:
+            path = PureWindowsPath(checkpoint)
+            # В большинстве проектов все веса называются best.pt или best_model.pt.
+            parts = path.parts[-3:] if path.parent.name.startswith('trial_') else path.parts[-2:]
+            model_path = self.overall_metrics.fontMetrics().elidedText(
+                '/'.join(parts), Qt.TextElideMode.ElideMiddle, 220
+            )
+            name = ' · '.join(filter(None, (name, model_path)))
+        self._result_model = name or 'не указана'
         scenes = (
             result_data.get('scenes')
             if isinstance(result_data.get('scenes'), list)
@@ -1568,19 +1617,27 @@ class AdvancedTestingPage(StudioPage):
         self.result_scene.setCurrentIndex(row)
         self.result_scene.blockSignals(False)
         if scenes:
-            best = max((scene for scene in scenes if isinstance(scene, dict)), key=lambda item: float(item.get('f1', -1)), default={})
-            aggregate = self._aggregate_metrics(scenes)
-            self.overall_metrics.setText(
-                f'Готово: {result_data.get("done", len(scenes))}/'
-                f'{result_data.get("total", len(scenes))} · '
-                f'Все сцены: IoU {aggregate["iou"]:.4f} · F1 {aggregate["f1"]:.4f} · '
-                f'Precision {aggregate["precision"]:.4f} · Recall {aggregate["recall"]:.4f} · '
-                f'Лучшая сцена: {best.get("scene", "—")}'
-            )
+            self._show_summary()
             self.select_result_scene(row)
         else:
             self.overall_metrics.setText('Итоговых метрик пока нет.')
             self.metrics.setText('Файл результата пока не содержит готовых сцен.')
+
+    def _show_summary(self):
+        scenes = self.scene_model.report_rows
+        valid = (row for row in scenes
+                 if type(row.get('f1')) in (int, float) and 0 <= row['f1'] <= 1)
+        best = max(valid, key=lambda row: row['f1'], default={})
+        aggregate = self._aggregate_metrics(scenes)
+        metric = ResultSceneModel.metric_text
+        self.overall_metrics.setText(
+            f'Модель отчёта (JSON): {self._result_model}\n'
+            f'Готово: {self.current_result.get("done", len(scenes))}/'
+            f'{self.current_result.get("total", len(scenes))} · '
+            f'Все сцены: IoU {metric(aggregate.get("iou"))} · F1 {metric(aggregate.get("f1"))} · '
+            f'Precision {metric(aggregate.get("precision"))} · Recall {metric(aggregate.get("recall"))} · '
+            f'Лучшая сцена: {best.get("scene", "—")}'
+        )
 
     @staticmethod
     def _aggregate_metrics(scenes: list[Any]) -> dict[str, float]:
@@ -1588,12 +1645,15 @@ class AdvancedTestingPage(StudioPage):
         for scene in scenes:
             matrix = scene.get('confusion') if isinstance(scene, dict) else None
             try:
-                tn += int(matrix[0][0])
-                fp += int(matrix[0][1])
-                fn += int(matrix[1][0])
-                tp += int(matrix[1][1])
-            except (IndexError, TypeError, ValueError):
+                counts = [int(matrix[i][j]) for i in range(2) for j in range(2)]
+            except (IndexError, KeyError, TypeError, ValueError, OverflowError):
                 continue
+            tn += counts[0]
+            fp += counts[1]
+            fn += counts[2]
+            tp += counts[3]
+        if not (tn or fp or fn or tp):
+            return {}
         return {
             'iou': tp / max(1, tp + fp + fn),
             'f1': 2 * tp / max(1, 2 * tp + fp + fn),
@@ -1608,6 +1668,9 @@ class AdvancedTestingPage(StudioPage):
         self._scene_selection = (self.current_result_path, scene.get('path') or scene.get('scene'))
         if self.scene_table.currentIndex().row() != index:
             self.scene_table.selectRow(index)
+        self._load_result_cloud(scene)
+
+    def _show_scene_metrics(self, scene, source='Из отчёта'):
         self.confusion.clearContents()
         confusion = scene.get('confusion')
         if isinstance(confusion, list) and len(confusion) == 2:
@@ -1615,7 +1678,7 @@ class AdvancedTestingPage(StudioPage):
                 for column in range(2):
                     try:
                         value = int(confusion[row][column])
-                    except (IndexError, TypeError, ValueError):
+                    except (IndexError, KeyError, TypeError, ValueError, OverflowError):
                         value = 0
                     item = _metric_item(f'{value:,}'.replace(',', ' '))
                     color = (
@@ -1630,14 +1693,14 @@ class AdvancedTestingPage(StudioPage):
                     item.setBackground(QBrush(QColor(color)))
                     item.setForeground(QBrush(QColor('#FFFFFF')))
                     self.confusion.setItem(row, column, item)
+        metric = ResultSceneModel.metric_text
         self.metrics.setText(
-            f'{scene.get("scene", "—")} · IoU {float(scene.get("iou", 0)):.4f} · '
-            f'F1 {float(scene.get("f1", 0)):.4f} · '
-            f'Precision {float(scene.get("precision", 0)):.4f} · '
-            f'Recall {float(scene.get("recall", 0)):.4f} · '
-            f'Baseline {float(scene.get("baseline_f1", 0)):.4f}'
+            f'{source}: {scene.get("scene", "—")} · IoU {metric(scene.get("iou"))} · '
+            f'F1 {metric(scene.get("f1"))} · '
+            f'Precision {metric(scene.get("precision"))} · '
+            f'Recall {metric(scene.get("recall"))} · '
+            f'Baseline {metric(scene.get("baseline_f1"))}'
         )
-        self._load_result_cloud(scene)
 
     @staticmethod
     def _resolve_scene(scene, root, datasets) -> Path:
@@ -1659,12 +1722,16 @@ class AdvancedTestingPage(StudioPage):
         self._reset_cloud()
         if self.current_result_path is None:
             return
+        self.scene_model.set_prediction_metrics(self.result_scene.currentIndex(), None)
+        self._show_scene_metrics(scene)
         self.legend.setText('Загрузка сцены и проверка прогноза…')
         self._preview.start(self._read_cloud, scene, self.current_result_path,
-                            self.context.project_root, self.datasets)
+                            self.context.project_root, self.datasets, self._target)
 
     @staticmethod
-    def _read_cloud(scene, report, root, datasets):
+    def _read_cloud(scene, report, root, datasets, target):
+        from predict_scene import scene_metrics
+
         scene_path = AdvancedTestingPage._resolve_scene(scene, root, datasets)
         if scene.get('sha256'):
             with scene_path.open('rb') as stream:
@@ -1683,13 +1750,38 @@ class AdvancedTestingPage(StudioPage):
                 raise ValueError('Точки прогноза и сцены не совпадают. Повторите тест.')
             if not np.isin(raw, [0, 1, 255]).all():
                 raise ValueError('Ожидается бинарный прогноз с кодами 0, 1 и 255.')
+            # Метрики считаем по полной сцене тем же кодом, что и при тесте.
+            # Для OpenGL ниже остаётся только равномерная выборка.
+            metrics = None
+            if target in TARGET_CLASS_IDS:
+                source = np.load(scene_path, mmap_mode='r', allow_pickle=False)
+                if source.shape[1] >= 4:
+                    metrics = scene_metrics(raw, source, target)
             indices = np.linspace(0, len(raw) - 1, cloud.rendered_count, dtype=np.int64)
-            return cloud, np.asarray(raw[indices], dtype=np.uint8), ''
+            return cloud, np.asarray(raw[indices], dtype=np.uint8), '', metrics
         except (OSError, EOFError, TypeError, ValueError, AttributeError) as error:
-            return cloud, None, escape(str(error))
+            return cloud, None, escape(str(error)), None
 
     def _display_cloud(self, result):
-        self._cloud, self._prediction, self._preview_error = result
+        self._cloud, self._prediction, self._preview_error, metrics = result
+        if metrics is not None:
+            # Сводка остаётся снимком из JSON. В таблице отмечаем источник
+            # каждой строки, чтобы отличить пересчитанные сцены от остальных.
+            row = self.result_scene.currentIndex()
+            scene = self.scene_model.report_rows[row]
+            self.scene_model.set_prediction_metrics(row, metrics)
+            metric = ResultSceneModel.metric_text
+            changed = any(
+                scene.get(key) is not None and metric(scene[key]) != metric(metrics[key])
+                for key in ('iou', 'f1', 'precision', 'recall', 'baseline_f1')
+            ) or any(
+                scene.get(key) is not None and scene[key] != metrics[key]
+                for key in ('confusion', 'not_covered')
+            )
+            source = 'Пересчёт по NPY'
+            if changed:
+                source = 'Прогноз расходится с отчётом.\n' + source
+            self._show_scene_metrics({**scene, **metrics}, source)
         self.mode_buttons['classes'].setEnabled(True)
         if self._prediction is not None:
             self.mode_buttons['prediction'].setEnabled(True)
@@ -1746,7 +1838,8 @@ class AdvancedTestingPage(StudioPage):
             invalid_count=self._cloud.invalid_count,
             rgb=self._cloud.rgb,
         )
-        self.canvas.set_cloud(displayed)
+        self.canvas.set_cloud(displayed, preserve_camera=self._camera_scene == displayed.path)
+        self._camera_scene = displayed.path
         self.canvas.set_point_size(2.4)
         for class_id in displayed.unique_classes:
             normalized = int(class_id)

@@ -14,8 +14,11 @@ import argparse
 import hashlib
 import json
 import math
+import re
 import time
+from contextlib import contextmanager
 from pathlib import Path
+from uuid import uuid4
 
 import numpy as np
 
@@ -79,9 +82,53 @@ def scene_metrics(pred, arr, target):
     tp = int(((pred == 1) & y).sum())
     fp = int(((pred == 1) & ~y).sum())
     fn = int(((pred == 0) & y).sum())
-    m = binary_metrics(tp, fp, fn, int((~y).sum()))
+    m = binary_metrics(tp, fp, fn, int(((pred != 255) & ~y).sum()))
     m.update(points=len(pred), not_covered=int((pred == 255).sum()))
     return m
+
+
+def prediction_tag():
+    return time.strftime("%Y%m%d-%H%M%S-") + uuid4().hex[:8]
+
+
+def _validate_tag(tag):
+    if (not tag or tag != tag.strip() or tag.endswith(".") or tag.startswith("-")
+            or re.search(r'[<>:"/\\|?*\x00-\x1f]', tag)
+            or re.fullmatch(r"(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])", tag.split(".")[0], re.I)):
+        raise ValueError("Недопустимый тег. Укажите имя без разделителей пути и служебных символов Windows.")
+
+
+def check_prediction_paths(directory, scenes, tag):
+    """Общая предварительная проверка для GUI и запуска из командной строки."""
+    _validate_tag(tag)
+    report = directory / f"scenes__{tag}.json"
+    outputs = [report, *(directory / f"{scene.stem}__{tag}.npy" for scene in scenes)]
+    names = set()
+    for path in outputs:
+        name = path.name.casefold()
+        if name in names:
+            raise ValueError(f"В списке совпадают имена выходных файлов: {path.name}")
+        names.add(name)
+        if path.exists() or path.is_symlink():
+            raise FileExistsError(f"Результат {path.name} уже существует. Выберите другой тег.")
+    return report
+
+
+@contextmanager
+def _reserve_prediction(directory, scenes, tag):
+    _validate_tag(tag)
+    directory.mkdir(parents=True, exist_ok=True)
+    # Один тег принадлежит одному процессу даже при разных именах сцен.
+    lock = directory / f"scenes__{tag}.lock"
+    try:
+        lock.touch(exist_ok=False)
+    except FileExistsError as error:
+        raise FileExistsError(f"Тег {tag} занят другим запуском. Выберите другой тег.") from error
+    try:
+        # Проверяем занятые имена под блокировкой до импорта PyTorch.
+        yield check_prediction_paths(directory, scenes, tag)
+    finally:
+        lock.unlink(missing_ok=True)
 
 
 def main():
@@ -91,7 +138,7 @@ def main():
     ap.add_argument("--scene", type=Path, nargs="+")
     ap.add_argument("--out", type=Path, help="одна сцена: файл предсказания .npy")
     ap.add_argument("--out-dir", type=Path, help="много сцен: <out-dir>/<сцена>__<tag>.npy и scenes__<tag>.json с метриками")
-    ap.add_argument("--tag", default="pred", help="суффикс файлов в --out-dir, например trial12")
+    ap.add_argument("--tag", default=prediction_tag(), help="суффикс файлов в --out-dir, например trial12")
     ap.add_argument("--print-target", action="store_true", help="только напечатать целевой класс модели и выйти")
     args = ap.parse_args()
     if args.scene_list:
@@ -104,6 +151,17 @@ def main():
         if args.out is not None and len(args.scene) != 1:
             ap.error("--out — для одной сцены; для нескольких используйте --out-dir")
 
+    if args.print_target or args.out_dir is None:
+        _run(args, None)
+        return
+    try:
+        with _reserve_prediction(args.out_dir, args.scene, args.tag) as report:
+            _run(args, report)
+    except (OSError, ValueError) as error:
+        ap.error(str(error))
+
+
+def _run(args, report):
     import torch
     # weights_only — без исполнения кода; run_info хранит torch.__version__ (TorchVersion), его разрешаем явно.
     with torch.serialization.safe_globals([torch.torch_version.TorchVersion]):
@@ -129,7 +187,11 @@ def main():
         # У разных моделей и наборов данных могут совпадать имена сцен и теги.
         pred = predict(model, arr, features, n_points, seed, device, torch, threshold)
         out.parent.mkdir(parents=True, exist_ok=True)
-        np.save(out, pred)
+        if args.out is not None:
+            np.save(out, pred)
+        else:
+            with out.open("xb") as stream:
+                np.save(stream, pred)
         m = scene_metrics(pred, arr, info["target"])
         print(f"=== F1={m['f1']:.4f} precision={m['precision']:.4f} recall={m['recall']:.4f} "
               f"baseline={m['baseline_f1']:.4f} не покрыто={m['not_covered']} → {out}", flush=True)
@@ -138,9 +200,11 @@ def main():
                 digest = hashlib.file_digest(stream, "sha256").hexdigest()
             rows.append(dict(scene=scene.name, path=str(scene.resolve()), sha256=digest, **m))
             # После каждой сцены: прерванная оценка уже видна в ML Studio.
-            (args.out_dir / f"scenes__{args.tag}.json").write_text(
-                json.dumps(dict(model=dict(target=info["target"], features=features, checkpoint=str(args.checkpoint), threshold=threshold),
-                                done=k, total=len(args.scene), scenes=rows), ensure_ascii=False, indent=1), encoding="utf-8")
+            payload = dict(model=dict(target=info["target"], features=features,
+                                      checkpoint=str(args.checkpoint), threshold=threshold),
+                           done=k, total=len(args.scene), scenes=rows)
+            with report.open("x" if k == 1 else "w", encoding="utf-8") as stream:
+                json.dump(payload, stream, ensure_ascii=False, indent=1)
 
 
 if __name__ == "__main__":

@@ -28,6 +28,9 @@ class FakeContext:
         self.project_root = root
         self.processes = ProcessRegistry()
 
+    def link_runs(self, path):
+        self.linked_directory = path
+
     @staticmethod
     def python_executable() -> Path:
         return Path(sys.executable)
@@ -382,6 +385,7 @@ def test_manual_launch_writes_json_and_restores_live_command(tmp_path, monkeypat
     monkeypatch.setattr(ManagedProcess, 'start', lambda process: started.append(process))
     dialog._start()
     assert len(started) == 1
+    assert context.linked_directory == root / 'мои прогоны'
     assert list(started[0].command) == command
     path = Path(command[command.index('--fixed-params') + 1])
     assert path.parent == root / 'мои прогоны' / '.gui_configs'
@@ -390,6 +394,63 @@ def test_manual_launch_writes_json_and_restores_live_command(tmp_path, monkeypat
     restored.restore_command(command)
     assert restored.command() == command
     assert restored.fixed_params.parameters() == dialog.fixed_params.parameters()
+    dialog.deleteLater()
+    restored.deleteLater()
+    app.processEvents()
+
+
+def test_legacy_weight_decay_must_be_corrected_without_losing_other_fields(tmp_path):
+    from studio_data import RunInfo
+
+    app = QApplication.instance() or QApplication([])
+    root = project(tmp_path)
+    output = root / 'runs' / 'vegetation_xyz_hag_custom'
+    output.mkdir(parents=True)
+    params = dict(lr=0.00124, weight_decay=3.6e-6, dropout=0.485, batch_size=3,
+                  n_sa_layers=3, n_points_l0=3856, radius_l0=0.09, nsample=25, use_MSG=True)
+    data = dict(target='vegetation', features='xyz_hag', params=params, f1=0.98366)
+    (output / 'best.json').write_text(json.dumps(data))
+    for autofill in (False, True):
+        dialog = LaunchDialog(FakeContext(root))
+        dialog.manual_params.click()
+        if autofill:
+            dialog.target.setCurrentText('vegetation')
+            dialog.features.setCurrentText('xyz_hag')
+            dialog.fixed_params.autofill.click()
+        else:
+            dialog.restore_run(RunInfo(output, output.name, 'vegetation', 'xyz_hag', best=data))
+        dialog.run_name.setText('new_run')
+        field = dialog.fixed_params.fields['weight_decay']
+        assert field.text() == '0,0000036'
+        assert 'weight_decay' in dialog.fixed_params.source.text()
+        assert 'weight_decay' in dialog._validate()
+        field.setText('0,00001')
+        field.textEdited.emit(field.text())
+        assert 'weight_decay' not in dialog.fixed_params.source.text()
+        assert dialog._validate() is None
+        assert dialog.fixed_params.parameters() == dict(params, weight_decay=1e-5)
+        dialog.deleteLater()
+    app.processEvents()
+
+
+def test_live_restore_and_compatibility_accept_equals_and_repeated_cli_flags(tmp_path):
+    app = QApplication.instance() or QApplication([])
+    context = FakeContext(project(tmp_path))
+    dialog = LaunchDialog(context)
+    dialog.extra_args.setText(
+        '--boundary-weight 1.2 --boundary-weight=2 --boundary-space=xy '
+        '--boundary-patch-fraction=0.2 --boundary-radius=0.7'
+    )
+    restored = LaunchDialog(context)
+    restored.restore_command(dialog.command())
+    assert restored.command() == dialog.command()
+    expected = restored._expected_compatibility()
+    assert expected['boundary_weight'] == 2
+    assert expected['boundary_space'] == 'xy'
+    assert expected['boundary_fraction'] == 0.2
+    assert expected['boundary_radius'] == 0.7
+    restored.extra_args.setText('--boundary-weight=')
+    assert 'нужно значение' in restored._validate()
     dialog.deleteLater()
     restored.deleteLater()
     app.processEvents()

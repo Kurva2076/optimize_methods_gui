@@ -230,3 +230,51 @@ def test_artifacts_reuse_project_snapshot_until_refresh(tmp_path, monkeypatch, w
     assert page.tree.topLevelItemCount() == 0
     page.deleteLater()
     app.processEvents()
+
+
+def test_force_reload_replaces_document_with_same_size_and_mtime(tmp_path, wait_for_ui):
+    import os
+
+    app = QApplication.instance() or QApplication([])
+    context = project(tmp_path)
+    report = tmp_path / 'runs' / 'experiment' / 'report.md'
+    report.parent.mkdir(parents=True)
+    report.write_text('# Old')
+    page = artifacts.AdvancedArtifactsPage(context)
+    page.refresh()
+    wait_for_ui(page.copy.isEnabled)
+    assert page.markdown.toPlainText() == 'Old'
+    old = report.stat()
+    report.write_text('# New')
+    os.utime(report, ns=(old.st_atime_ns, old.st_mtime_ns))
+    page.refresh(force=True)
+    wait_for_ui(lambda: not context.index.busy and not page._reader.busy)
+    assert page.markdown.toPlainText() == 'New'
+    page.deleteLater()
+    app.processEvents()
+
+
+def test_log_preview_shows_final_message_and_copies_full_file(tmp_path, monkeypatch, wait_for_ui):
+    from types import SimpleNamespace
+
+    app = QApplication.instance() or QApplication([])
+    context = project(tmp_path)
+    path = tmp_path / 'runs' / 'experiment' / 'train.log'
+    path.parent.mkdir(parents=True)
+    text = 'Начало\n' + 'метрики 0123456789\n' * 15000 + 'Готово'
+    path.write_text(text, encoding='utf-8')
+    page = artifacts.AdvancedArtifactsPage(context)
+    page.refresh()
+    page.tabs.button(2).click()
+    wait_for_ui(page.copy.isEnabled)
+    preview = page.plain.toPlainText()
+    assert preview.startswith('Начало') and preview.endswith('Готово')
+    assert 'скрыта' in preview and len(preview) < len(text)
+    copied = []
+    clipboard = SimpleNamespace(setText=copied.append)
+    monkeypatch.setattr(artifacts, 'QApplication', SimpleNamespace(clipboard=lambda: clipboard))
+    page.copy.click()
+    wait_for_ui(page.copy.isEnabled)
+    assert copied == [text]
+    page.deleteLater()
+    app.processEvents()

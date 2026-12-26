@@ -86,7 +86,7 @@ class Snapshot:
     artifacts: tuple[ArtifactInfo, ...] = ()
 
 
-def _scan(root, linked, previous):
+def _scan(root, linked, directories, previous):
     if not root:
         return Snapshot()
     cached = {info.path: info for info in previous.datasets}
@@ -96,14 +96,16 @@ def _scan(root, linked, previous):
         if info.scenes:
             datasets.append(info)
     reports = []
-    for path in [*(root / 'tests').rglob('scenes__*.json'),
-                 *(root / 'runs').glob('*/pred/scenes__*.json')]:
+    candidates = set((root / 'tests').rglob('scenes__*.json'))
+    for directory in directories:
+        candidates.update(directory.glob('*/pred/scenes__*.json'))
+    for path in sorted(candidates):
         try:
             reports.append((path, path.stat().st_mtime_ns))
         except FileNotFoundError:
             continue
     reports.sort(key=lambda entry: entry[1], reverse=True)
-    artifacts = tuple(scan_artifacts(root, include_bundled=True))
+    artifacts = tuple(scan_artifacts(root, include_bundled=True, extra_runs=directories[1:]))
     # Встроенные модели в «Тестировании» добавляются с русскими именами.
     models = tuple(a for a in artifacts if a.category == 'Модели' and a.source != 'Встроенная')
     return Snapshot(root, tuple(datasets), models, tuple(reports), artifacts)
@@ -134,7 +136,7 @@ class ProjectIndex(QObject):
 
     def refresh(self, *, force=False, seed=None):
         root = self.context.project_root
-        key = root, tuple(self.context.linked_datasets)
+        key = root, tuple(self.context.linked_datasets), self.context.run_directories
         if key == self._key and not force and (self.busy or time.monotonic() - self._last_scan < 3):
             return
         self._key = key

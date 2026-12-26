@@ -86,6 +86,13 @@ class PreprocessingInfoPopup(BasePopup):
         file_name.setObjectName("infoFileName")
         file_name.setTextFormat(Qt.TextFormat.PlainText)
         layout.addWidget(file_name)
+        if data.get("success") is False:
+            error = QLabel(str(data.get("error") or "Не удалось обработать файл"))
+            error.setObjectName("infoFileError")
+            error.setTextFormat(Qt.TextFormat.PlainText)
+            error.setWordWrap(True)
+            layout.addWidget(error)
+            return
         if data.get("reused"):
             if data.get("rows_loaded") is None:
                 layout.addWidget(QLabel("Результат проверен. В старом журнале нет подробной статистики."))
